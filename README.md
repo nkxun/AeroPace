@@ -58,7 +58,7 @@ python3 -m venv .venv
 
 ## How estimates work
 
-The server requests a regional PM2.5 forecast at the trip midpoint and driving routes between the endpoints. The Python engine estimates inhaled mass for a trip using
+The server requests a regional PM2.5 forecast at the trip midpoint and routes for the selected mode between the endpoints. The Python engine estimates inhaled mass for a trip using
 
 ```text
 dose (ug) = ambient PM2.5 (ug/m3) x mode factor x corridor factor
@@ -70,16 +70,22 @@ A seeded simulation draws 500 samples from an assumed log-normal distribution an
 | Input | Current behavior and limitations |
 | --- | --- |
 | Air quality | [CAMS global forecasts via Open-Meteo](https://open-meteo.com/en/docs/air-quality-api) have roughly 45 km grid spacing over Lucknow. The engine uses one concentration for the trip. If any of the next 12 hourly concentrations is missing or invalid, the entire chart uses a labelled demo profile. |
-| Routes | [OSRM](https://project-osrm.org/) uses [OpenStreetMap](https://www.openstreetmap.org/copyright) driving routes for every mode. Travel times are scaled. Pedestrian and cycling access is unverified. Simulated curves may cross buildings. |
-| Route comparison | The model assigns a lower concentration multiplier to alternatives without measuring traffic or pollution along either route. Displayed reductions are hypothetical. |
+| Routes | [FOSSGIS OSRM](https://routing.openstreetmap.de/about.html) uses separate walking, cycling and driving networks. Auto-rickshaw and two-wheeler journeys use a driving approximation with 10% extra time. Access restrictions may differ. |
+| Route comparison | Every path gets the same regional concentration (corridor factor 1). With the same mode and departure, a shorter travel time gives a lower estimated dose when PM2.5 is positive. |
 | Stations | The optional OpenAQ v3 overlay displays observations separately from forecasts. Markers labelled D are demo examples. No held-out evaluation has been completed. |
 | Time | Forecast slots use India Standard Time (UTC+05:30). Retrieval time records when AeroPace fetched the data, not when CAMS generated the forecast. |
 
-**Network and privacy**  The server runs locally. Planning sends coordinates to OSRM and the trip midpoint to Open-Meteo. The browser requests Leaflet from unpkg and map tiles from OpenStreetMap. The backend has fallback data, but a fresh browser session still needs internet access for the map library.
+**Network and privacy**  The server runs locally. Planning sends coordinates to the public FOSSGIS OSRM server, which logs requests, and the trip midpoint to Open-Meteo. The browser requests Leaflet from unpkg and map tiles from OpenStreetMap. The backend has fallback data, but a fresh browser session still needs internet access for the map library.
+
+## How to read a route comparison
+
+AeroPace requests paths for the selected mode only. It accepts street endpoints within 150 metres of the pins. The map shows up to two paths. An alternative must differ by at least 30 metres at three of 19 equally spaced samples along the paths. This heuristic may miss small detours. A single route is a valid result. No street path is drawn if the router is down. In that case, a demo estimate uses 1.28 times the straight-line distance. If the router explicitly reports no path, choose different points or a different mode.
+
+The mode table uses the fastest path's distance. Other modes and offline estimates assume 5.5 km/h walking, 16 cycling, 21.8 for auto and 24 by car. Select each mode to request its own path. The public router is for light use. Run one server process to respect its one-request-per-second limit. [Fix the map](https://www.openstreetmap.org/fixthemap) if roads are missing.
 
 ## Optional station observations
 
-To use real observations, obtain an [OpenAQ API key](https://docs.openaq.org/using-the-api/api-key) and set the server environment variable `OPENAQ_API_KEY` before starting AeroPace. Keep it out of source files and browser code. The app does not load a .env file.
+To use real observations, obtain an [OpenAQ API key](https://docs.openaq.org/using-the-api/api-key). Save `OPENAQ_API_KEY=your_key_here` in a local `.env` file beside `app.py`. Git ignores this file. Only the server reads it. A process environment variable overrides this file, and an empty value disables station requests.
 
 In PowerShell, use `$env:OPENAQ_API_KEY = (Get-Credential -UserName OpenAQ -Message "Enter API key as password").GetNetworkCredential().Password`. In Bash, use `read -rs OPENAQ_API_KEY && export OPENAQ_API_KEY`. Start the server in the same shell and choose **Show stations**.
 
@@ -116,7 +122,7 @@ Both servers return HTTP 422 with JSON fields `field` and `detail` for invalid q
 
 - Improve input checks, error reporting and automated tests across both servers.
 - Evaluate predictions against held-out observations and simple baselines.
-- Add mode-specific routing, arrival deadlines and exposure calculations across forecast hours.
+- Add arrival deadlines and exposure calculations across forecast hours.
 - Connect the skill definitions to an optional local open-weight model for English and Hinglish requests. Keep numerical calculations in Python.
 
 ## Research background
@@ -131,4 +137,4 @@ These studies motivate the project. They do not validate the current Lucknow est
 
 ## License and attribution
 
-AeroPace code is available under the [MIT License](LICENSE). Map data &copy; [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL). Routing by OSRM. Air quality forecasts from the Copernicus Atmosphere Monitoring Service (CAMS) via [Open-Meteo](https://open-meteo.com/en/docs/air-quality-api).
+AeroPace code is available under the [MIT License](LICENSE). Map data &copy; [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL). Routing by [FOSSGIS OSRM](https://routing.openstreetmap.de/about.html). Air quality forecasts from the Copernicus Atmosphere Monitoring Service (CAMS) via [Open-Meteo](https://open-meteo.com/en/docs/air-quality-api).

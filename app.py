@@ -62,14 +62,14 @@ async def compute_plan_payload(
     mid_lon = (orig_lon + dest_lon) / 2.0
 
     aq_data = await fetch_air_quality(mid_lat, mid_lon, departure_hour_offset=departure_offset_hr)
-    routing_data = await fetch_routes(orig_lat, orig_lon, dest_lat, dest_lon)
+    routing_data = await fetch_routes(orig_lat, orig_lon, dest_lat, dest_lon, mode)
 
     routes = routing_data["routes"]
     if not routes or any(
         not math.isfinite(r[key]) or r[key] <= 0
         for r in routes for key in ("distance_km", "duration_min")
     ):
-        raise InvalidInput("destination", "No usable route. Choose locations farther apart.")
+        raise InvalidInput("destination", "No usable route for this mode. Try different locations or another mode.")
 
     evaluation = evaluate_routes_and_modes(
         routes=routes,

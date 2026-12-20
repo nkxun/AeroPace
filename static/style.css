@@ -199,21 +199,8 @@ input[type="range"] {
   flex-wrap: wrap;
 }
 
-.dot {
-  display: inline-block;
-  width: 12px;
-  height: 4px;
-  vertical-align: middle;
-  margin-right: 5px;
-  border-radius: 2px;
-}
-
-.dot-fast {
-  background: #f97316;
-}
-
-.dot-low {
-  background: #10b981;
+.route-card:only-child {
+  grid-column: 1 / -1;
 }
 
 .route-cards-grid {

@@ -219,7 +219,8 @@ async function runPlan() {
     renderPlan(payload);
   } catch (err) {
     if (request !== planRequest) return;
-    planError.textContent = `${err.message} Any results still shown are from the previous trip.`;
+    clearRouteResults();
+    planError.textContent = err.message;
     planError.hidden = false;
     document.getElementById("leave-by-banner").textContent = "No recommendation for this request.";
     console.error("Failed to fetch plan:", err);
@@ -231,7 +232,25 @@ async function runPlan() {
   }
 }
 
+function clearRouteResults() {
+  routeLayers.forEach(layer => map.removeLayer(layer));
+  routeLayers = [];
+  if (originMarker) map.removeLayer(originMarker);
+  if (destMarker) map.removeLayer(destMarker);
+  originMarker = destMarker = null;
+  for (const id of ["route-cards", "route-legend", "timeline-bars", "mode-note", "assumptions-list"]) {
+    document.getElementById(id).replaceChildren();
+  }
+  document.querySelector("#mode-table tbody").replaceChildren();
+  for (const id of ["route-status-pill", "aq-status-pill"]) {
+    const pill = document.getElementById(id);
+    pill.textContent = "Unavailable";
+    pill.className = "pill pill-neutral";
+  }
+}
+
 function renderPlan(data) {
+  clearRouteResults();
   const aq = data.air_quality;
   const routingMeta = data.routing_meta;
   const ev = data.evaluation;
@@ -248,13 +267,6 @@ function renderPlan(data) {
   routePill.textContent = routingMeta.routing_source;
   routePill.className = `pill ${routingMeta.is_live_routing ? "pill-live" : "pill-fallback"}`;
 
-  // Clear old map polylines & markers
-  routeLayers.forEach((l) => map.removeLayer(l));
-  routeLayers = [];
-  if (originMarker) map.removeLayer(originMarker);
-  if (destMarker) map.removeLayer(destMarker);
-
-
   originMarker = L.marker([data.origin.lat, data.origin.lon])
     .addTo(map)
     .bindPopup("<strong>Origin</strong>");
@@ -268,31 +280,47 @@ function renderPlan(data) {
   const cardsContainer = document.getElementById("route-cards");
   cardsContainer.innerHTML = "";
 
+  const fastest = ev.routes.find(r => r.route_id === ev.fastest_route_id);
+  const reference = ev.routes.find(r => r.route_id === ev.lowest_dose_route_id);
+  const legend = document.getElementById("route-legend");
+  const demo = !routingMeta.is_live_routing;
+  const multiple = ev.routes.length > 1;
+  document.getElementById("mode-note").textContent =
+    "Based on " + fastest.name + " (" + fastest.distance_km + " km). " +
+    (demo ? "All times use assumed speeds." :
+      "Other modes use assumed speeds for this distance. Select a mode to request its own route.");
+
   ev.routes.forEach((r) => {
-    const isFastest = r.route_type === "fastest";
+    const isFastest = r.route_id === ev.fastest_route_id;
     const color = isFastest ? "#f97316" : "#10b981";
-    const dashArray = r.is_simulated_geometry ? "8, 6" : null;
+    const label = document.createElement("span");
+    label.style.color = color;
+    label.textContent = demo ? "No verified street route" : r.name +
+      (multiple ? (isFastest ? " (fastest)" : " (alternative)") : " (only route found)");
+    legend.appendChild(label);
 
-    const poly = L.polyline(r.geometry, {
-      color,
-      weight: isFastest ? 5 : 6,
-      opacity: 0.88,
-      dashArray
-    })
-      .addTo(map)
-      .bindPopup(
-        `<strong>${r.name}</strong><br/>` +
-        `Mode Duration: ${r.mode_duration_min} min (${r.distance_km} km)<br/>` +
-        `Mean Inhaled Dose: <strong>${r.dose_ug.mean_ug} µg</strong> (P10–P90: ${r.dose_ug.p10_ug}–${r.dose_ug.p90_ug} µg)`
-      );
+    if (!r.is_simulated_geometry) {
+      const poly = L.polyline(r.geometry, {
+        color,
+        weight: isFastest ? 5 : 6,
+        opacity: 0.88,
+      })
+        .addTo(map)
+        .bindPopup(
+          `<strong>${r.name}</strong><br/>` +
+          `Mode Duration: ${r.mode_duration_min} min (${r.distance_km} km)<br/>` +
+          `Mean Inhaled Dose: <strong>${r.dose_ug.mean_ug} µg</strong> (P10–P90: ${r.dose_ug.p10_ug}–${r.dose_ug.p90_ug} µg)`
+        );
 
-    routeLayers.push(poly);
-    boundsGroup.addLayer(poly);
+      routeLayers.push(poly);
+      boundsGroup.addLayer(poly);
+
+    }
 
     const card = document.createElement("div");
     card.className = `route-card ${isFastest ? "fast-card" : "low-card"}`;
     card.innerHTML = `
-      ${r.is_simulated_geometry ? '<span class="sim-badge">Simulated Detour Corridor</span>' : '<span class="sim-badge" style="color:#34d399;background:rgba(16,185,129,0.15)">OSRM Street Geometry</span>'}
+      ${r.is_simulated_geometry ? '<span class="sim-badge">Demo distance only</span>' : '<span class="sim-badge" style="color:#34d399;background:rgba(16,185,129,0.15)">OSRM Street Geometry</span>'}
       <h3>${r.name}</h3>
       <div class="dose-value">${r.dose_ug.mean_ug} µg <span style="font-size:0.78rem;font-weight:400;color:#cbd5e1">inhaled PM<sub>2.5</sub></span></div>
       <div class="uncertainty-tag">Monte Carlo P10–P90: <strong>${r.dose_ug.p10_ug} – ${r.dose_ug.p90_ug} µg</strong> (${r.dose_per_km_ug} µg/km)</div>
@@ -309,10 +337,10 @@ function renderPlan(data) {
   const bestW = ev.best_departure_window;
   if (bestW) {
     banner.innerHTML = `
-      <strong>${aq.is_live ? "Lowest estimated dose" : "DEMO ONLY - example minimum"}: ${bestW.time_label}</strong>
+      <strong>${aq.is_live && !demo ? "Lowest estimated dose on " + reference.name : "DEMO ONLY - example minimum"}: ${bestW.time_label}</strong>
       (Forecast PM<sub>2.5</sub>: ${bestW.ambient_pm25} µg/m³)<br/>
       Estimated Dose: <strong>${bestW.mean_dose_ug} µg</strong> (P10–P90: ${bestW.p10_ug}–${bestW.p90_ug} µg) —
-      Model estimates only. Compare the trip durations and dose ranges before choosing a route.
+      ${multiple ? "All paths use the same regional PM2.5." : "No route comparison available."}
     `;
   }
 

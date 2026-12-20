@@ -88,8 +88,8 @@
         <h3>Guardrail & Honest Uncertainty Notice</h3>
         <p>
           All numbers are computed by the <strong>deterministic math engine</strong> (0% LLM math).
-          Route exposure differences combine regional or demo PM<sub>2.5</sub> forecasts with explicitly
-          labeled corridor multipliers and 500-run Monte Carlo uncertainty bounds (P10–P90).
+          All routes use the same regional or demo PM<sub>2.5</sub> concentration.
+          Differences in estimated dose reflect time spent travelling.
         </p>
       </div>
     </section>
@@ -97,12 +97,9 @@
     <!-- Center Map & Route Cards -->
     <section class="panel map-panel">
       <div id="map"></div>
-      <div class="map-legend">
-        <span><i class="dot dot-fast"></i> Route A: Fastest Arterial</span>
-        <span><i class="dot dot-low"></i> Route B: Lower-Exposure Alternative</span>
-      </div>
+      <div class="map-legend" id="route-legend" aria-live="polite"></div>
+      <a href="https://www.openstreetmap.org/fixthemap" style="color: #38bdf8">Fix the map on OpenStreetMap</a>
 
-      
       <div class="validation-panel">
         <h3>Lucknow PM2.5 stations</h3>
         <div class="val-flex">
@@ -121,7 +118,7 @@
       <div id="timeline-bars" class="timeline-list"></div>
 
       <h2>3. Mode-Aware Dose Comparison</h2>
-      <p class="sub-note">Inhaled PM<sub>2.5</sub> dose on Route A across transport modes:</p>
+      <p class="sub-note" id="mode-note"></p>
       <div class="table-wrap">
         <table id="mode-table">
           <thead>

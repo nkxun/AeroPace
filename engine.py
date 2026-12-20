@@ -15,7 +15,7 @@ MODE_PARAMETERS: Dict[str, Dict[str, Any]] = {
         "label": "Car (Windows Up)",
         "ventilation_m3_hr": 0.60,
         "infiltration_factor": 0.80,
-        "speed_factor": 1.0,  # Uses baseline motorised OSRM duration
+        "speed_kmh": 24,
         "sigma_fraction": 0.22,
         "citation": "Baseline enclosed motorised cabin (0.8x ambient infiltration, Ve = 0.60 m³/hr)"
     },
@@ -23,7 +23,7 @@ MODE_PARAMETERS: Dict[str, Dict[str, Any]] = {
         "label": "Auto-Rickshaw / Two-Wheeler",
         "ventilation_m3_hr": 0.75,
         "infiltration_factor": 1.50,
-        "speed_factor": 1.10,  # Slightly slower than car in urban traffic
+        "speed_kmh": 21.8,
         "sigma_fraction": 0.25,
         "citation": "Apte et al. (2011) New Delhi study (~1.5x ambient in-vehicle PM2.5, Ve = 0.75 m³/hr)"
     },
@@ -31,7 +31,7 @@ MODE_PARAMETERS: Dict[str, Dict[str, Any]] = {
         "label": "Cyclist",
         "ventilation_m3_hr": 2.10,
         "infiltration_factor": 1.20,
-        "speed_factor": 1.35,  # ~16 km/h urban cycling vs ~22 km/h congested urban car (yields ~7.1x dose/km vs car)
+        "speed_kmh": 16,
         "sigma_fraction": 0.28,
         "citation": "Manojkumar et al. (2021) Vellore study (4-8x inhaled dose/km vs car due to elevated breathing rate Ve = 2.10 m³/hr & trip duration)"
     },
@@ -39,7 +39,7 @@ MODE_PARAMETERS: Dict[str, Dict[str, Any]] = {
         "label": "Pedestrian (Walking)",
         "ventilation_m3_hr": 1.20,
         "infiltration_factor": 1.15,
-        "speed_factor": 2.65,  # ~5.5 km/h brisk walk vs congested urban traffic (yields ~7.6x dose/km vs car)
+        "speed_kmh": 5.5,
         "sigma_fraction": 0.26,
         "citation": "Manojkumar et al. (2021) Vellore study (4-8x inhaled dose/km vs car due to prolonged street exposure & Ve = 1.20 m³/hr)"
     }
@@ -106,8 +106,7 @@ def evaluate_routes_and_modes(
 
     for r in routes:
         dist_km = r["distance_km"]
-        base_motor_hr = r["duration_min"] / 60.0
-        mode_duration_hr = base_motor_hr * mode_cfg["speed_factor"]
+        mode_duration_hr = r["duration_min"] / 60.0
         mode_duration_min = round(mode_duration_hr * 60.0, 1)
 
         corridor_factor = r.get("corridor_factor", 1.0)
@@ -124,10 +123,8 @@ def evaluate_routes_and_modes(
         evaluated_routes.append({
             "route_id": r["route_id"],
             "name": r["name"],
-            "route_type": r["route_type"],
             "is_simulated_geometry": r.get("is_simulated_geometry", False),
             "distance_km": round(dist_km, 2),
-            "base_motor_duration_min": round(r["duration_min"], 1),
             "mode_duration_min": mode_duration_min,
             "corridor_factor": corridor_factor,
             "corridor_assumption_note": r.get("corridor_assumption_note", ""),
@@ -137,16 +134,29 @@ def evaluate_routes_and_modes(
             "geometry": r["geometry"]
         })
 
-    # Identify fastest vs lowest mean dose route
-    fastest_route = min(evaluated_routes, key=lambda x: x["mode_duration_min"])
-    lowest_dose_route = min(evaluated_routes, key=lambda x: x["dose_ug"]["mean_ug"])
+    # Rank unrounded values. A tie in dose favors the quicker option.
+    primary = min(routes, key=lambda r: r["duration_min"])
+    reference = min(routes, key=lambda r: (
+        current_pm25 * r["duration_min"] * r.get("corridor_factor", 1.0), r["duration_min"]
+    ))
+    fastest_route = evaluated_routes[routes.index(primary)]
+    lowest_dose_route = evaluated_routes[routes.index(reference)]
+    for route in evaluated_routes:
+        if route["is_simulated_geometry"]:
+            route["route_type"] = "demo"
+        elif len(routes) == 1:
+            route["route_type"] = "only"
+        else:
+            route["route_type"] = "fastest" if route is fastest_route else "alternative"
 
-    # Mode comparison table for the primary (fastest) route
-    # A short route can round to zero on the display. Keep raw inputs for calculations.
-    primary = routes[evaluated_routes.index(fastest_route)]
+    # Other modes are scenarios for the same distance, not independently routed journeys.
     primary_dist_km = primary["distance_km"]
-    primary_base_hr = primary["duration_min"] / 60.0
     primary_corridor = fastest_route["corridor_factor"]
+
+    def scenario_hours(mode):
+        if mode == selected_mode:
+            return primary["duration_min"] / 60
+        return primary_dist_km / MODE_PARAMETERS[mode]["speed_kmh"]
 
     car_cfg = MODE_PARAMETERS["car"]
     car_dose_ug = (
@@ -154,13 +164,13 @@ def evaluate_routes_and_modes(
         * car_cfg["infiltration_factor"]
         * primary_corridor
         * car_cfg["ventilation_m3_hr"]
-        * (primary_base_hr * car_cfg["speed_factor"])
+        * scenario_hours("car")
     )
     car_dose_per_km = max(car_dose_ug / primary_dist_km, 0.01)
 
     mode_comparison = []
     for m_key, m_info in MODE_PARAMETERS.items():
-        m_hr = primary_base_hr * m_info["speed_factor"]
+        m_hr = scenario_hours(m_key)
         m_mc = run_monte_carlo_dose(
             ambient_pm25=current_pm25,
             infiltration_factor=m_info["infiltration_factor"],
@@ -186,8 +196,7 @@ def evaluate_routes_and_modes(
         })
 
     # Departure window scan (next 12 hours on lowest-exposure route)
-    reference = routes[evaluated_routes.index(lowest_dose_route)]
-    ref_duration_hr = reference["duration_min"] * mode_cfg["speed_factor"] / 60.0
+    ref_duration_hr = reference["duration_min"] / 60.0
     ref_corridor = lowest_dose_route["corridor_factor"]
     departure_windows = []
 
@@ -218,8 +227,8 @@ def evaluate_routes_and_modes(
             ((now_window["mean_dose_ug"] - best_window["mean_dose_ug"]) / now_window["mean_dose_ug"]) * 100.0, 1
         )
 
-    route_saving_pct = 0.0
-    if fastest_route["dose_ug"]["mean_ug"] > 0:
+    route_saving_pct = None if len(routes) == 1 else 0.0
+    if len(routes) > 1 and fastest_route["dose_ug"]["mean_ug"] > 0:
         route_saving_pct = round(
             ((fastest_route["dose_ug"]["mean_ug"] - lowest_dose_route["dose_ug"]["mean_ug"])
              / fastest_route["dose_ug"]["mean_ug"]) * 100.0, 1
@@ -238,7 +247,7 @@ def evaluate_routes_and_modes(
         "time_shift_saving_pct": time_shift_saving_pct,
         "assumptions_and_disclaimers": [
             "Formula: Inhaled Dose (µg) = Ambient PM2.5 (µg/m³) × Micro-environment Factor × Corridor Factor × Minute Ventilation (m³/hr) × Trip Duration (hr).",
-            "Sparse-Sensor Disclaimer: Open-Meteo provides CAMS global forecasts (~45 km resolution over Lucknow), NOT street-by-street live sensors. Corridor differences (1.00x arterial vs 0.84x or 0.85x alternative) are explicit model assumptions.",
+            "Sparse-Sensor Disclaimer: Open-Meteo provides CAMS global forecasts (~45 km resolution over Lucknow), NOT street-by-street live sensors. All routes use the same regional concentration. Dose differences reflect travel time only.",
             "Uncertainty Bounds: 10th–90th percentile ranges are computed via a 500-iteration log-normal Monte Carlo simulation to prevent false precision.",
             "Health Disclaimer: AeroPace provides educational commute exposure estimates for Lucknow and does not claim medical or clinical health benefits."
         ]

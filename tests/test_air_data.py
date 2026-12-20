@@ -62,7 +62,7 @@ class AirDataTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse((await dc.fetch_air_quality(26, 81))["is_live"])
 
     async def test_missing_key_skips_network_and_comparison(self):
-        os.environ.pop("OPENAQ_API_KEY")
+        os.environ["OPENAQ_API_KEY"] = ""
         data = await app.get_stations("99")
         self.fetch.assert_not_called()
         self.assertFalse(data["is_live"])

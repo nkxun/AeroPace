@@ -5,13 +5,16 @@ import math
 import os
 import unicodedata
 import urllib.request
+import threading
+import time
+from urllib.error import HTTPError
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
 from pathlib import Path
 from typing import Dict, Any, List
 
 FALLBACK_PATH = Path(__file__).parent / "fallback_lucknow.json"
-USER_AGENT = "AeroPace-Hackathon-Prototype/1.0 (FOET University of Lucknow; Educational Non-Commercial)"
+USER_AGENT = "AeroPace/1.0 (https://github.com/nkxun/AeroPace)"
 
 
 def load_fallback_data() -> Dict[str, Any]:
@@ -30,6 +33,12 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 
 def _sync_get_json(url: str, timeout: float = 4.0, *, api_key=None) -> Dict[str, Any]:
+    if url.startswith(ROUTER):
+        # FOSSGIS asks clients to issue at most one request per second.
+        with _route_lock:
+            global _next_route_request
+            time.sleep(max(0, _next_route_request - time.monotonic()))
+            _next_route_request = time.monotonic() + 1.05
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     if api_key:
         req.add_unredirected_header("X-API-Key", api_key)
@@ -103,190 +112,136 @@ async def fetch_air_quality(lat: float, lon: float, departure_hour_offset: int =
     }
 
 
-def _build_curved_alternative_geometry(
-    lat1: float, lon1: float, lat2: float, lon2: float, offset_scale: float = 0.14
-) -> List[List[float]]:
-    """
-    Generates a clearly labeled geometric bypass curve if OSRM returns only 1 route
-    or when operating offline, so the user can always visually compare two route corridors.
-    """
-    mid_lat = (lat1 + lat2) / 2.0
-    mid_lon = (lon1 + lon2) / 2.0
-    dlat = lat2 - lat1
-    dlon = lon2 - lon1
-    perp_lat = -dlon * offset_scale
-    perp_lon = dlat * offset_scale
-
-    q1_lat = (lat1 + mid_lat) / 2.0 + perp_lat * 0.65
-    q1_lon = (lon1 + mid_lon) / 2.0 + perp_lon * 0.65
-    ctrl_lat = mid_lat + perp_lat
-    ctrl_lon = mid_lon + perp_lon
-    q3_lat = (mid_lat + lat2) / 2.0 + perp_lat * 0.65
-    q3_lon = (mid_lon + lon2) / 2.0 + perp_lon * 0.65
-
-    return [
-        [lat1, lon1],
-        [round(q1_lat, 5), round(q1_lon, 5)],
-        [round(ctrl_lat, 5), round(ctrl_lon, 5)],
-        [round(q3_lat, 5), round(q3_lon, 5)],
-        [lat2, lon2]
-    ]
+ROUTER = "https://routing.openstreetmap.de/"
+_route_lock = threading.Lock()
+_next_route_request = 0.0
+ROUTE_PROFILES = {
+    "car": ("car", "driving"),
+    "auto": ("car", "driving"),
+    "walk": ("foot", "walking"),
+    "cycle": ("bike", "cycling"),
+}
 
 
+def route_samples(points):
+    """Interpolate at 5% distance intervals so vertex density does not affect comparison."""
+    lengths = [haversine_km(*a, *b) for a, b in zip(points, points[1:])]
+    total = sum(lengths)
+    if not total:
+        raise ValueError("Empty path")
+    samples = []
+    start = 0
+    segment = 0
+    for i in range(1, 20):
+        target = total * i / 20
+        while start + lengths[segment] < target:
+            start += lengths[segment]
+            segment += 1
+        fraction = (target - start) / lengths[segment]
+        samples.append([a + fraction * (b - a)
+                        for a, b in zip(points[segment], points[segment + 1])])
+    return samples
 
-async def fetch_routes(lat1: float, lon1: float, lat2: float, lon2: float) -> Dict[str, Any]:
-    """
-    Queries keyless public OSRM API for street route geometry & alternatives.
-    If OSRM only returns 1 route, we forcefully generate a detour waypoint and query OSRM again
-    to ensure the alternative route strictly follows real physical streets (not flying over buildings).
-    """
-    osrm_url = (
-        f"https://router.project-osrm.org/route/v1/driving/"
+
+def parse_routes(raw_routes, origin, destination, mode):
+    routes = []
+    samples = []
+    for raw in raw_routes:
+        try:
+            distance = raw["distance"] / 1000
+            duration = raw["duration"] / 60
+            if not all(math.isfinite(v) and v > 0 for v in (distance, duration)):
+                continue
+            coords = [[lat, lon] for lon, lat in raw["geometry"]["coordinates"]]
+            if len(coords) < 2 or any(not (-90 <= lat <= 90 and -180 <= lon <= 180)
+                                      for lat, lon in coords):
+                continue
+            if (haversine_km(*origin, *coords[0]) > 0.15 or
+                    haversine_km(*destination, *coords[-1]) > 0.15):
+                continue
+            sampled = route_samples(coords)
+        except SOURCE_ERRORS:
+            continue
+        if samples and sum(haversine_km(*a, *b) >= 0.03
+                           for a, b in zip(samples[0], sampled)) < 3:
+            continue
+        samples.append(sampled)
+        letter = "AB"[len(routes)]
+        routes.append({
+            "route_id": "route_" + letter.lower(),
+            "name": "Route " + letter,
+            "distance_km": distance,
+            "duration_min": duration * (1.1 if mode == "auto" else 1),
+            "geometry": coords,
+            "is_simulated_geometry": False,
+            "corridor_factor": 1.0,
+            "corridor_assumption_note": "Regional PM2.5 only. No street-level traffic adjustment.",
+        })
+        if len(routes) == 2:
+            break
+    return routes
+
+
+async def fetch_routes(lat1, lon1, lat2, lon2, mode):
+    network, profile = ROUTE_PROFILES[mode]
+    url = (
+        f"{ROUTER}routed-{network}/route/v1/{profile}/"
         f"{lon1:.5f},{lat1:.5f};{lon2:.5f},{lat2:.5f}"
-        f"?alternatives=true&overview=full&geometries=geojson"
+        "?alternatives=true&overview=full&geometries=geojson&radiuses=150;150"
     )
     try:
-        data = await asyncio.to_thread(_sync_get_json, osrm_url, 4.5)
+        data = await asyncio.to_thread(_sync_get_json, url, 4.5)
+    except HTTPError as error:
+        if error.code == 400:
+            return {"routes": []}
+        data = None
+    except SOURCE_ERRORS:
+        data = None
 
-        raw_routes = data.get("routes", [])
-        if not raw_routes:
-            raise ValueError("No routes found in OSRM response")
-
-        routes_out: List[Dict[str, Any]] = []
-        
-        # Route 1: Primary Fastest Arterial Route
-        r0 = raw_routes[0]
-        coords0 = [[pt[1], pt[0]] for pt in r0["geometry"]["coordinates"]]
-        dist0_km = r0["distance"] / 1000.0
-        dur0_min = r0["duration"] / 60.0
-
-        routes_out.append({
-            "route_id": "route_fastest",
-            "name": "Route A: Fastest Arterial Corridor (OSRM Live)",
-            "route_type": "fastest",
-            "is_simulated_geometry": False,
-            "distance_km": dist0_km,
-            "duration_min": dur0_min,
-            "corridor_factor": 1.00,
-            "corridor_assumption_note": "Primary arterial road baseline (1.00x ambient traffic corridor multiplier).",
-            "geometry": coords0
-        })
-
-        if len(raw_routes) > 1:
-            # Native alternative found by OSRM
-            r1 = raw_routes[1]
-            coords1 = [[pt[1], pt[0]] for pt in r1["geometry"]["coordinates"]]
-            dist1_km = r1["distance"] / 1000.0
-            dur1_min = r1["duration"] / 60.0
-            routes_out.append({
-                "route_id": "route_lower_exposure",
-                "name": "Route B: Secondary / Less-Congested Alternative (OSRM Live)",
-                "route_type": "alternative",
-                "is_simulated_geometry": False,
-                "distance_km": dist1_km,
-                "duration_min": dur1_min,
-                "corridor_factor": 0.85,
-                "corridor_assumption_note": "Model Assumption: Secondary/alternate street corridor estimated at 0.85x arterial PM2.5 concentration.",
-                "geometry": coords1
-            })
-        else:
-            # Force a real street detour via a midpoint offset
-            mid_lat = (lat1 + lat2) / 2.0
-            mid_lon = (lon1 + lon2) / 2.0
-            dlat = lat2 - lat1
-            dlon = lon2 - lon1
-            
-            # Offset the midpoint perpendicularly by ~18% of the distance
-            offset_scale = 0.18
-            detour_lat = mid_lat - (dlon * offset_scale)
-            detour_lon = mid_lon + (dlat * offset_scale)
-            
-            detour_url = (
-                f"https://router.project-osrm.org/route/v1/driving/"
-                f"{lon1:.5f},{lat1:.5f};{detour_lon:.5f},{detour_lat:.5f};{lon2:.5f},{lat2:.5f}"
-                f"?overview=full&geometries=geojson"
-            )
-            
-            detour_data = await asyncio.to_thread(_sync_get_json, detour_url, 4.5)
-            detour_routes = detour_data.get("routes", [])
-            
-            if detour_routes:
-                r_detour = detour_routes[0]
-                coords_detour = [[pt[1], pt[0]] for pt in r_detour["geometry"]["coordinates"]]
-                dist_detour_km = r_detour["distance"] / 1000.0
-                dur_detour_min = r_detour["duration"] / 60.0
-                
-                routes_out.append({
-                    "route_id": "route_lower_exposure",
-                    "name": "Route B: Sub-Arterial Detour (Forced OSRM Street Route)",
-                    "route_type": "alternative",
-                    "is_simulated_geometry": False,  # It is a REAL street geometry now!
-                    "distance_km": dist_detour_km,
-                    "duration_min": dur_detour_min,
-                    "corridor_factor": 0.84,
-                    "corridor_assumption_note": "FORCED STREET DETOUR: Route follows real roads through an offset waypoint to model a lower-traffic sub-arterial path (0.84x corridor factor).",
-                    "geometry": coords_detour
-                })
-            else:
-                # Absolute worst-case offline/failure fallback
-                alt_coords = _build_curved_alternative_geometry(lat1, lon1, lat2, lon2, offset_scale=0.12)
-                routes_out.append({
-                    "route_id": "route_lower_exposure",
-                    "name": "Route B: Geometric Bypass (API Failure Fallback)",
-                    "route_type": "alternative",
-                    "is_simulated_geometry": True,
-                    "distance_km": dist0_km * 1.08,
-                    "duration_min": dur0_min * 1.11,
-                    "corridor_factor": 0.84,
-                    "corridor_assumption_note": "API Failed: Displaying a geometric bypass curve to illustrate exposure differences.",
-                    "geometry": alt_coords
-                })
-
-        return {
-            "is_live_routing": True,
-            "routing_source": "LIVE: OSRM Public Routing Engine (OpenStreetMap Data)",
-            "routes": routes_out
-        }
-    except Exception as exc:
-        # ... fallback logic remains same
-        straight_km = haversine_km(lat1, lon1, lat2, lon2)
-        est_dist_a = straight_km * 1.28
-        est_dur_a = (est_dist_a / 24.0) * 60.0
-
-        coords_a = _build_curved_alternative_geometry(lat1, lon1, lat2, lon2, offset_scale=0.03)
-        coords_b = _build_curved_alternative_geometry(lat1, lon1, lat2, lon2, offset_scale=-0.14)
-
+    if data is None:
+        # Preserve the offline calculator without drawing a fictitious street route.
+        from engine import MODE_PARAMETERS
+        distance = haversine_km(lat1, lon1, lat2, lon2) * 1.28
         return {
             "is_live_routing": False,
-            "routing_source": f"OFFLINE FALLBACK: Haversine Urban Corridor Estimator ({type(exc).__name__})",
-            "routes": [
-                {
-                    "route_id": "route_fastest",
-                    "name": "Route A: Direct Arterial Corridor (Offline Fallback)",
-                    "route_type": "fastest",
-                    "is_simulated_geometry": True,
-                    "distance_km": est_dist_a,
-                    "duration_min": est_dur_a,
-                    "corridor_factor": 1.00,
-                    "corridor_assumption_note": "Offline fallback route.",
-                    "geometry": coords_a
-                },
-                {
-                    "route_id": "route_lower_exposure",
-                    "name": "Route B: Green/Residential Bypass (Offline Fallback)",
-                    "route_type": "alternative",
-                    "is_simulated_geometry": True,
-                    "distance_km": est_dist_a * 1.09,
-                    "duration_min": est_dur_a * 1.12,
-                    "corridor_factor": 0.84,
-                    "corridor_assumption_note": "Offline fallback route.",
-                    "geometry": coords_b
-                }
-            ]
+            "routing_source": "DEMO: routing unavailable. Distance estimate only.",
+            "routes": [{
+                "route_id": "demo", "name": "Illustrative trip",
+                "distance_km": distance,
+                "duration_min": 60 * distance / MODE_PARAMETERS[mode]["speed_kmh"],
+                "geometry": [], "is_simulated_geometry": True,
+                "corridor_factor": 1.0,
+                "corridor_assumption_note": "Straight-line distance times 1.28. No street path verified.",
+            }],
         }
+
+    if not isinstance(data, dict) or data.get("code") != "Ok" or not isinstance(data.get("routes"), list):
+        return {"routes": []}
+    routes = parse_routes(data["routes"], (lat1, lon1), (lat2, lon2), mode)
+    label = "driving approximation (+10% time)" if mode == "auto" else profile
+    return {
+        "is_live_routing": True,
+        "routing_source": f"OSRM via FOSSGIS: {label}",
+        "routes": routes,
+    }
 
 
 OPENAQ = "https://api.openaq.org/v3"
+ENV_PATH = Path(__file__).resolve().with_name(".env")
+
+
+def openaq_key():
+    """Read only the OpenAQ setting. An explicit empty environment value disables it."""
+    if "OPENAQ_API_KEY" in os.environ:
+        return os.environ["OPENAQ_API_KEY"].strip()
+    try:
+        for line in ENV_PATH.read_text(encoding="utf-8-sig").splitlines():
+            name, sep, value = line.partition("=")
+            if sep and name.strip() == "OPENAQ_API_KEY":
+                return value.strip().strip("\"'")
+    except (OSError, UnicodeError):
+        pass
+    return ""
 
 
 def station_overlay(reason):
@@ -350,7 +305,7 @@ async def read_station(location, key, now):
 
 
 async def fetch_stations():
-    key = os.environ.get("OPENAQ_API_KEY", "").strip()
+    key = openaq_key()
     if not key:
         return station_overlay("OpenAQ key not configured")
     url = f"{OPENAQ}/locations?coordinates=26.8467,80.9462&radius=25000&limit=100"
