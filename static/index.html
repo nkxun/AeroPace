@@ -70,9 +70,14 @@
 
       <div class="form-group">
         <label for="offset-slider">
-          Departure Time Offset: <strong id="offset-label">Leave Now (+0 hr)</strong>
+          Earliest departure: <strong id="offset-label">Leave Now (+0 hr)</strong>
         </label>
         <input type="range" id="offset-slider" min="0" max="11" value="0" />
+      </div>
+
+      <div class="form-group">
+        <label for="arrive-by">Arrive by (optional, India Standard Time)</label>
+        <input id="arrive-by" type="datetime-local" />
       </div>
 
       <div class="click-mode-bar">
@@ -81,7 +86,7 @@
         <label><input type="radio" name="click-target" value="dest" checked /> Destination</label>
       </div>
 
-      <button id="plan-btn" class="primary-btn">Calculate Exposure & Optimal Window</button>
+      <button id="plan-btn" class="primary-btn">Compare departures</button>
       <p id="plan-error" role="alert" hidden></p>
 
       <div class="honest-box">
@@ -113,7 +118,7 @@
 
     <!-- Right Results Panel: Leave-By Window, Mode Table & Assumptions -->
     <section class="panel results-panel">
-      <h2>2. Leave-By Window (Next 12h)</h2>
+      <h2>2. Departure options (IST)</h2>
       <div id="leave-by-banner" class="highlight-banner">Calculating optimal window...</div>
       <div id="timeline-bars" class="timeline-list"></div>
 

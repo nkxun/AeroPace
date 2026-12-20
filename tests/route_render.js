@@ -11,6 +11,7 @@ const element = () => ({
   appendChild(child) { this.children.push(child); },
   replaceChildren() { this.children = []; },
   set innerHTML(value) { this.children = []; },
+  append() {},
   addEventListener() {}
 });
 const get = id => nodes[id] ??= element();
@@ -40,9 +41,10 @@ for (const count of [2, 1, 0]) {
     air_quality: {}, routing_meta: { is_live_routing: !!count }, origin: {}, destination: {},
     evaluation: {
       routes, fastest_route_id: routes.length - 1, lowest_dose_route_id: routes.length - 1,
-      departure_windows: [], best_departure_window: {}, mode_comparison: [], assumptions_and_disclaimers: []
+      departure_windows: [], best_departure_window: count === 1 ? null : {}, mode_comparison: [], assumptions_and_disclaimers: []
     }
   });
+  if (count === 1) assert.match(get("leave-by-banner").textContent, /No departure/);
   assert.equal(lines.size, count);
   assert.equal(get("route-cards").children.length, count || 1);
   const legend = get("route-legend").children.at(-1).textContent;

@@ -80,16 +80,27 @@ def hour_key(dt):
 
 
 async def fetch_air_quality(lat: float, lon: float, departure_hour_offset: int = 0):
-    start = datetime.now(IST).replace(minute=0, second=0, microsecond=0)
+    now = datetime.now(IST).replace(microsecond=0)
+    start = now.replace(minute=0, second=0)
     slots = [start + timedelta(hours=i) for i in range(12)]
     try:
         hourly = await model_hours(lat, lon)
         values = [concentration(hourly[hour_key(dt)]) for dt in slots]
+        # Keep contiguous later hours for journeys extending beyond the last departure.
+        for i in range(12, 24):
+            dt = start + timedelta(hours=i)
+            try:
+                value = concentration(hourly[hour_key(dt)])
+            except SOURCE_ERRORS:
+                break
+            values.append(value)
+            slots.append(dt)
         label = "CAMS global forecast via Open-Meteo"
         live = True
     except SOURCE_ERRORS:
         # Never fill an incomplete forecast with invented live values.
         profile = load_fallback_data()["hourly_pm25_profile"]
+        slots = [start + timedelta(hours=i) for i in range(24)]
         values = [profile[dt.hour] for dt in slots]
         label = "DEMO: Lucknow example profile (forecast unavailable or incomplete)"
         live = False
@@ -107,6 +118,7 @@ async def fetch_air_quality(lat: float, lon: float, departure_hour_offset: int =
         "unit": UNIT,
         "retrieved_at": datetime.now(IST).isoformat(timespec="seconds"),
         "valid_at": selected["iso_time"],
+        "departure_at": (now + timedelta(hours=departure_hour_offset)).isoformat(),
         "active_pm25": selected["pm25"],
         "hourly_forecast": forecast,
     }

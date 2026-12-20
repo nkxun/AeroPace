@@ -15,6 +15,7 @@ const origLonInput = document.getElementById("orig-lon");
 const destLatInput = document.getElementById("dest-lat");
 const destLonInput = document.getElementById("dest-lon");
 const modeSelect = document.getElementById("mode-select");
+const arriveBy = document.getElementById("arrive-by");
 const offsetSlider = document.getElementById("offset-slider");
 const offsetLabel = document.getElementById("offset-label");
 const planBtn = document.getElementById("plan-btn");
@@ -189,6 +190,7 @@ offsetSlider.addEventListener("input", () => {
 });
 
 offsetSlider.addEventListener("change", runPlan);
+arriveBy.addEventListener("change", runPlan);
 modeSelect.addEventListener("change", runPlan);
 planBtn.addEventListener("click", runPlan);
 
@@ -206,6 +208,7 @@ async function runPlan() {
     dest_lat: destLatInput.value,
     dest_lon: destLonInput.value,
     mode: modeSelect.value,
+    arrive_by: arriveBy.value,
     departure_offset_hr: offsetSlider.value
   });
 
@@ -226,7 +229,7 @@ async function runPlan() {
     console.error("Failed to fetch plan:", err);
   } finally {
     if (request === planRequest) {
-      planBtn.textContent = "Calculate Exposure & Optimal Window";
+      planBtn.textContent = "Compare departures";
       planBtn.disabled = false;
     }
   }
@@ -259,7 +262,7 @@ function renderPlan(data) {
   // Update status pills
   const aqPill = document.getElementById("aq-status-pill");
   aqPill.textContent = `${aq.source_label} (${aq.active_pm25} µg/m³)`;
-  aqPill.textContent += " | For " + aq.valid_at;
+  aqPill.textContent += " | Departure " + ev.departure_label;
   if (aq.is_live) aqPill.textContent += " | Retrieved " + aq.retrieved_at;
   aqPill.className = `pill ${aq.is_live ? "pill-live" : "pill-fallback"}`;
 
@@ -322,6 +325,8 @@ function renderPlan(data) {
     card.innerHTML = `
       ${r.is_simulated_geometry ? '<span class="sim-badge">Demo distance only</span>' : '<span class="sim-badge" style="color:#34d399;background:rgba(16,185,129,0.15)">OSRM Street Geometry</span>'}
       <h3>${r.name}</h3>
+      <div class="uncertainty-tag">Arrival ${r.arrival_label}${r.meets_deadline === false ? " (late)" : ""}</div>
+      ${r.beats_fastest_pct != null ? '<div class="uncertainty-tag">Lower dose than fastest in ' + r.beats_fastest_pct + '% of paired simulations (uncalibrated)</div>' : ''}
       <div class="dose-value">${r.dose_ug.mean_ug} µg <span style="font-size:0.78rem;font-weight:400;color:#cbd5e1">inhaled PM<sub>2.5</sub></span></div>
       <div class="uncertainty-tag">Monte Carlo P10–P90: <strong>${r.dose_ug.p10_ug} – ${r.dose_ug.p90_ug} µg</strong> (${r.dose_per_km_ug} µg/km)</div>
       <div class="uncertainty-tag">Trip Time (${ev.selected_mode_label}): <strong>${r.mode_duration_min} min</strong> | Distance: <strong>${r.distance_km} km</strong></div>
@@ -336,12 +341,22 @@ function renderPlan(data) {
   const banner = document.getElementById("leave-by-banner");
   const bestW = ev.best_departure_window;
   if (bestW) {
+    const change = bestW.wait_minutes > 0
+      ? "Wait " + bestW.wait_minutes + " min from " + ev.departure_label +
+        ". Estimated dose reduction " + ev.time_shift_saving_pct +
+        "%. Lower dose in " + ev.time_shift_win_pct + "% of paired simulations (uncalibrated)."
+      : "No additional wait recommended.";
     banner.innerHTML = `
-      <strong>${aq.is_live && !demo ? "Lowest estimated dose on " + reference.name : "DEMO ONLY - example minimum"}: ${bestW.time_label}</strong>
-      (Forecast PM<sub>2.5</sub>: ${bestW.ambient_pm25} µg/m³)<br/>
-      Estimated Dose: <strong>${bestW.mean_dose_ug} µg</strong> (P10–P90: ${bestW.p10_ug}–${bestW.p90_ug} µg) —
-      ${multiple ? "All paths use the same regional PM2.5." : "No route comparison available."}
+      <strong>${aq.is_live && !demo ? reference.name : "Demo only"} · Leave ${bestW.time_label}</strong><br/>
+      Arrive ${bestW.arrival_label} · Trip average ${bestW.ambient_pm25} µg/m³<br/>
+      Estimated dose <strong>${bestW.mean_dose_ug} µg</strong> (P10–P90: ${bestW.p10_ug}–${bestW.p90_ug} µg)<br/>
+      ${change}
     `;
+  } else {
+    banner.textContent = "No departure meets your deadline. Leave earlier or adjust the arrival time.";
+  }
+  if (ev.forecast_limited || ev.excluded_routes || ev.mode_comparison.length < 4) {
+    banner.append(" Options beyond the available forecast are omitted.");
   }
 
   const timelineEl = document.getElementById("timeline-bars");
@@ -350,11 +365,11 @@ function renderPlan(data) {
 
   ev.departure_windows.forEach((w) => {
     const isBest = bestW && w.iso_time === bestW.iso_time;
-    const widthPct = Math.max(Math.round((w.mean_dose_ug / maxDose) * 100), 6);
+    const widthPct = Math.round((w.mean_dose_ug / maxDose) * 100);
     const row = document.createElement("div");
     row.className = `time-row ${isBest ? "best-slot" : ""}`;
     row.innerHTML = `
-      <span>${w.time_label}</span>
+      <span>${w.time_label}<br/>Arrive ${w.arrival_label}${w.meets_deadline ? "" : " (late)"}</span>
       <div class="bar-wrap"><div class="bar-fill" style="width:${widthPct}%"></div></div>
       <span style="text-align:right">${w.mean_dose_ug} µg <small style="color:#94a3b8">(${w.ambient_pm25})</small></span>
     `;
@@ -371,7 +386,7 @@ function renderPlan(data) {
       <td>${m.label}</td>
       <td>${m.duration_min} m</td>
       <td>${m.mean_dose_ug} µg <br/><small style="color:#94a3b8">(${m.p10_ug}–${m.p90_ug})</small></td>
-      <td>${m.dose_per_km_ug} µg/km <span style="color:#38bdf8">(${m.relative_to_car_per_km})</span></td>
+      <td>${m.dose_per_km_ug} µg/km <span style="color:#38bdf8">(${m.relative_to_car_per_km ?? "N/A"})</span></td>
     `;
     tbody.appendChild(tr);
   });

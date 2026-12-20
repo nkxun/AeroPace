@@ -8,13 +8,14 @@ import asyncio
 import json
 import math
 import mimetypes
+from datetime import datetime
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from inspect import signature
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qsl, unquote
 
-from data_clients import haversine_km, load_fallback_data, fetch_air_quality, fetch_routes, fetch_stations
-from engine import MODE_PARAMETERS, evaluate_routes_and_modes, parse_hinglish_query, compare_stations
+from data_clients import IST, haversine_km, load_fallback_data, fetch_air_quality, fetch_routes, fetch_stations
+from engine import ForecastGap, MODE_PARAMETERS, evaluate_routes_and_modes, parse_hinglish_query, compare_stations
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 STATIC_FILES = {"index.html", "app.js", "style.css"}
@@ -45,6 +46,7 @@ async def compute_plan_payload(
     dest_lon: str = "80.9462",
     mode: str = "cycle",
     departure_offset_hr: str = "0",
+    arrive_by: str = "",
 ):
     orig_lat = number("orig_lat", orig_lat, -90, 90)
     orig_lon = number("orig_lon", orig_lon, -180, 180)
@@ -57,6 +59,13 @@ async def compute_plan_payload(
     departure_offset_hr = int(departure_offset_hr)
     if haversine_km(orig_lat, orig_lon, dest_lat, dest_lon) * 1000 < MIN_TRIP_METRES:
         raise InvalidInput("destination", f"Choose locations at least {MIN_TRIP_METRES} metres apart.")
+
+    deadline = None
+    if arrive_by:
+        try:
+            deadline = datetime.strptime(arrive_by, "%Y-%m-%dT%H:%M").replace(tzinfo=IST)
+        except ValueError:
+            raise InvalidInput("arrive_by", "Enter an IST date and time as YYYY-MM-DDTHH:MM.") from None
 
     mid_lat = (orig_lat + dest_lat) / 2.0
     mid_lon = (orig_lon + dest_lon) / 2.0
@@ -71,17 +80,20 @@ async def compute_plan_payload(
     ):
         raise InvalidInput("destination", "No usable route for this mode. Try different locations or another mode.")
 
-    evaluation = evaluate_routes_and_modes(
-        routes=routes,
-        current_pm25=aq_data["active_pm25"],
-        hourly_forecast=aq_data["hourly_forecast"],
-        selected_mode=mode
-    )
+    try:
+        evaluation = evaluate_routes_and_modes(
+            routes, aq_data["hourly_forecast"], mode,
+            departure=datetime.fromisoformat(aq_data["departure_at"]),
+            arrive_by=deadline, slot_count=12 - departure_offset_hr,
+        )
+    except ForecastGap as exc:
+        raise InvalidInput("departure_offset_hr", str(exc)) from exc
 
     return {
         "origin": {"lat": orig_lat, "lon": orig_lon},
         "destination": {"lat": dest_lat, "lon": dest_lon},
         "departure_offset_hr": departure_offset_hr,
+        "arrive_by": deadline.isoformat() if deadline else None,
         "air_quality": aq_data,
         "routing_meta": {
             "is_live_routing": routing_data["is_live_routing"],

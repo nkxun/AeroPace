@@ -30,7 +30,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(mode=mode):
                 data = await self.request(route(), mode=mode)
                 self.assertIn("routed-" + network + "/", self.fetch.call_args.args[0])
-                ev = evaluate_routes_and_modes(data["routes"], 40, [
+                ev = evaluate_routes_and_modes(data["routes"], [
                     {"pm25": 40, "time_label": "now", "iso_time": "2026-01-01T12:00"}
                 ], mode)
                 selected = next(m for m in ev["mode_comparison"] if m["mode_key"] == mode)
@@ -55,7 +55,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
     async def test_distinct_faster_alternative_wins_without_discount(self):
         data = await self.request(route(), route([80.95, 26.89], duration=540))
         self.assertEqual([r["corridor_factor"] for r in data["routes"]], [1, 1])
-        ev = evaluate_routes_and_modes(data["routes"], 100, [])
+        ev = evaluate_routes_and_modes(data["routes"], [{"pm25": 100, "iso_time": "2026-01-01T12:00+05:30"}])
         self.assertEqual(ev["fastest_route_id"], "route_b")
         self.assertEqual(ev["lowest_dose_route_id"], "route_b")
         self.assertEqual(ev["routes"][1]["route_type"], "fastest")

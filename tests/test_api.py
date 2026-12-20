@@ -9,6 +9,7 @@ from http.client import HTTPConnection
 from unittest.mock import patch
 
 import app
+from data_clients import IST
 
 
 class QuietHandler(app.AeroPaceStdLibHandler):
@@ -47,7 +48,7 @@ class ServerTests(unittest.TestCase):
 
     def setUp(self):
         clock = self.enterContext(patch("data_clients.datetime"))
-        clock.now.return_value = datetime(2026, 1, 1, 12, 30)
+        clock.now.return_value = datetime(2026, 1, 1, 12, 30, tzinfo=IST)
         self.provider = self.enterContext(patch("data_clients._sync_get_json", side_effect=TimeoutError))
 
     def request(self, path, expected=200):
@@ -101,7 +102,19 @@ class ServerTests(unittest.TestCase):
             data = self.request(f"/api/plan?mode=x&mode={mode}&departure_offset_hr=11")
             self.assertEqual(data["evaluation"]["selected_mode"], mode)
             self.assertEqual(data["departure_offset_hr"], 11)
-        self.request("/api/plan?orig_lat=-90&dest_lat=90&orig_lon=-180&dest_lon=180")
+        # Valid coordinates, but the trip exceeds the available hourly forecast.
+        error = self.request("/api/plan?orig_lat=-90&dest_lat=90&orig_lon=-180&dest_lon=180", 422)
+        self.assertEqual(error["field"], "departure_offset_hr")
+
+    def test_selected_time_and_deadline(self):
+        self.request("/api/plan?arrive_by=bad", 422)
+        self.provider.assert_not_called()
+        data = self.request("/api/plan?departure_offset_hr=2&arrive_by=2026-01-01T14:31")
+        ev = data["evaluation"]
+        self.assertEqual(ev["selected_departure"], "2026-01-01T14:30:00+05:30")
+        self.assertEqual(len(ev["departure_windows"]), 10)
+        self.assertEqual(ev["departure_windows"][0]["iso_time"], ev["selected_departure"])
+        self.assertIsNone(ev["best_departure_window"])
 
     def test_other_endpoints(self):
         for query in ("", "?query=", "?query=%20"):

@@ -53,7 +53,7 @@ python3 -m venv .venv
 
 1. Start with FOET to Hazratganj. Choose cycling, walking, car or auto-rickshaw/two-wheeler.
 2. Compare estimated travel time and dose on the route cards. Check the data source badges and each route's geometry label.
-3. Move the departure slider to compare a later trip. The 12-hour chart still starts from the current hour.
+3. Set the earliest departure with the slider. Optionally enter an arrival date and time in IST. The chart compares hourly departures from that selection through 11 hours from now. Late options remain visible but cannot win.
 4. Try `Hazratganj se FOET cycle se jaana hai` in the chat box. Check the selected landmarks and time before relying on the result. The parser uses keyword rules and can silently select defaults.
 
 ## How estimates work
@@ -61,15 +61,19 @@ python3 -m venv .venv
 The server requests a regional PM2.5 forecast at the trip midpoint and routes for the selected mode between the endpoints. The Python engine estimates inhaled mass for a trip using
 
 ```text
-dose (ug) = ambient PM2.5 (ug/m3) x mode factor x corridor factor
-            x ventilation (m3/hour) x duration (hours)
+dose (ug) = sum(hourly PM2.5 (ug/m3) x hours travelled in that hour)
+            x mode factor x corridor factor x ventilation (m3/hour)
 ```
 
-A seeded simulation draws 500 samples from an assumed log-normal distribution and reports the 10th and 90th percentiles. These describe model variability. Real-world coverage has not been measured.
+At 23:45 IST, a one-hour trip spends 15 minutes in one forecast hour and 45 minutes in the next. At concentrations of 100 and 20 µg/m³, the trip average is 40 µg/m³. With the car assumptions of 0.8 and 0.60 m³/hour, the estimated dose is 19.2 µg.
+
+**Uncertainty.** The engine compares 500 paired draws. Each uses a shared trip multiplier and a multiplier specific to each hour. Both are mean-one log-normal variables with equal shares of the log variance. Options travelling in the same hour share the same simulated conditions. The assumed single-hour coefficients of variation are 22% for car, 25% for auto, 28% for cycling and 26% for walking. These are illustrative settings in [engine.py](engine.py), without empirical calibration. Travel times are fixed. P10–P90 describes the simulated range. The win rate counts strictly lower doses across paired draws. These figures do not establish real-world accuracy.
+
+**Scheduling.** The optional query parameter `arrive_by=YYYY-MM-DDTHH:MM` uses IST. The selected departure, including the current minute and second, is the comparison baseline. The planner minimizes unrounded expected dose across eligible slots and breaks ties by earlier departure. Time savings in dose compare departures on the same path. Route savings compare paths at the same departure. They must not be added. If all arrivals are late, the API returns `best_departure_window: null`. A zero baseline has no percentage change.
 
 | Input | Current behavior and limitations |
 | --- | --- |
-| Air quality | [CAMS global forecasts via Open-Meteo](https://open-meteo.com/en/docs/air-quality-api) have roughly 45 km grid spacing over Lucknow. The engine uses one concentration for the trip. If any of the next 12 hourly concentrations is missing or invalid, the entire chart uses a labelled demo profile. |
+| Air quality | [CAMS global forecasts via Open-Meteo](https://open-meteo.com/en/docs/air-quality-api) have roughly 45 km grid spacing over Lucknow. Concentration is constant within each hourly bucket. Up to 12 additional hours support longer trips. Options extending past available data are omitted. If any of the next 12 hourly concentrations is missing or invalid, the entire chart uses a labelled demo profile. |
 | Routes | [FOSSGIS OSRM](https://routing.openstreetmap.de/about.html) uses separate walking, cycling and driving networks. Auto-rickshaw and two-wheeler journeys use a driving approximation with 10% extra time. Access restrictions may differ. |
 | Route comparison | Every path gets the same regional concentration (corridor factor 1). With the same mode and departure, a shorter travel time gives a lower estimated dose when PM2.5 is positive. |
 | Stations | The optional OpenAQ v3 overlay displays observations separately from forecasts. Markers labelled D are demo examples. No held-out evaluation has been completed. |
@@ -122,7 +126,7 @@ Both servers return HTTP 422 with JSON fields `field` and `detail` for invalid q
 
 - Improve input checks, error reporting and automated tests across both servers.
 - Evaluate predictions against held-out observations and simple baselines.
-- Add arrival deadlines and exposure calculations across forecast hours.
+- Calibrate uncertainty ranges against independent trip observations.
 - Connect the skill definitions to an optional local open-weight model for English and Hinglish requests. Keep numerical calculations in Python.
 
 ## Research background
