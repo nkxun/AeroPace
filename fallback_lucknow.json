@@ -1,0 +1,91 @@
+{
+  "metadata": {
+    "source": "OFFLINE FALLBACK SIMULATION (Cached Lucknow Diurnal Profile & Demo Corridors)",
+    "is_live": false,
+    "disclaimer": "Live Open-Meteo or OSRM API was unreachable. Using clearly labeled deterministic fallback dataset for Lucknow."
+  },
+  "hourly_pm25_profile": [
+    115.0,
+    110.0,
+    105.0,
+    102.0,
+    108.0,
+    125.0,
+    148.0,
+    165.0,
+    178.0,
+    160.0,
+    135.0,
+    112.0,
+    95.0,
+    86.0,
+    82.0,
+    85.0,
+    94.0,
+    118.0,
+    145.0,
+    168.0,
+    180.0,
+    172.0,
+    150.0,
+    130.0
+  ],
+  "landmarks": {
+    "foet_lu": {
+      "name": "FOET, University of Lucknow (Jankipuram)",
+      "lat": 26.9248,
+      "lon": 80.9366
+    },
+    "hazratganj": {
+      "name": "Hazratganj Crossroads",
+      "lat": 26.8467,
+      "lon": 80.9462
+    },
+    "charbagh": {
+      "name": "Charbagh Railway Station",
+      "lat": 26.8318,
+      "lon": 80.9219
+    },
+    "gomti_nagar": {
+      "name": "Gomti Nagar (Patrakarpuram)",
+      "lat": 26.8542,
+      "lon": 80.9946
+    },
+    "alambagh": {
+      "name": "Alambagh Bus Stand",
+      "lat": 26.8143,
+      "lon": 80.9038
+    },
+    "aminabad": {
+      "name": "Aminabad Market",
+      "lat": 26.8445,
+      "lon": 80.9261
+    }
+  },
+  "cpcb_stations": [
+    {
+      "name": "Talkatora District Industries Center, Lucknow - CPCB",
+      "lat": 26.834,
+      "lon": 80.895,
+      "pm25": 142.5
+    },
+    {
+      "name": "Central School, Lucknow - CPCB",
+      "lat": 26.896,
+      "lon": 80.938,
+      "pm25": 118.0
+    },
+    {
+      "name": "Lalbagh, Lucknow - CPCB",
+      "lat": 26.848,
+      "lon": 80.942,
+      "pm25": 165.2
+    },
+    {
+      "name": "Gomti Nagar, Lucknow - CPCB",
+      "lat": 26.859,
+      "lon": 80.999,
+      "pm25": 98.4
+    }
+  ]
+}

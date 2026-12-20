@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AeroPace — Lucknow Commute Exposure & Departure Planner (Phase 1 MVP)</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="top-bar">
+    <div class="brand">
+      <h1>AeroPace <span class="badge-phase">Phase 1: Deterministic Engine</span></h1>
+      <p>Route × Departure Time × Travel Mode Inhaled PM<sub>2.5</sub> Planner — Lucknow</p>
+    </div>
+    <div class="status-pills">
+      <span id="aq-status-pill" class="pill pill-neutral">AQ Feed: Checking...</span>
+      <span id="route-status-pill" class="pill pill-neutral">Routing: Checking...</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- Left Sidebar Controls -->
+    <section class="panel controls-panel">
+      
+      <div class="chat-box">
+        <h3>Ask in English or Hinglish</h3>
+        <p class="sub-note">e.g. "Hazratganj se FOET cycle se jaana hai, sham ko"</p>
+        <div class="chat-input-group">
+          <input type="text" id="chat-input" placeholder="Type your commute plan..." />
+          <button id="chat-btn">Parse</button>
+        </div>
+        <div id="chat-response" class="chat-response hidden"></div>
+      </div>
+
+      <h2>1. Commute Parameters</h2>
+
+      <div class="form-group">
+        <label for="origin-select">Origin (Lucknow Preset or Map Click)</label>
+        <select id="origin-select"></select>
+        <div class="coord-row">
+          <input type="number" id="orig-lat" step="0.0001" value="26.9248" />
+          <input type="number" id="orig-lon" step="0.0001" value="80.9366" />
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="dest-select">Destination (Lucknow Preset or Map Click)</label>
+        <select id="dest-select"></select>
+        <div class="coord-row">
+          <input type="number" id="dest-lat" step="0.0001" value="26.8467" />
+          <input type="number" id="dest-lon" step="0.0001" value="80.9462" />
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="mode-select">Travel Mode (Breathing Rate & Cabin Factor)</label>
+        <select id="mode-select">
+          <option value="cycle" selected>Cyclist (Ve = 2.10 m³/hr, 1.20x ambient)</option>
+          <option value="walk">Pedestrian / Walking (Ve = 1.20 m³/hr, 1.15x ambient)</option>
+          <option value="auto">Auto-Rickshaw / 2-Wheeler (Ve = 0.75 m³/hr, 1.50x ambient)</option>
+          <option value="car">Car — Windows Up (Ve = 0.60 m³/hr, 0.80x ambient)</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="offset-slider">
+          Departure Time Offset: <strong id="offset-label">Leave Now (+0 hr)</strong>
+        </label>
+        <input type="range" id="offset-slider" min="0" max="11" value="0" />
+      </div>
+
+      <div class="click-mode-bar">
+        <span>Map Click sets:</span>
+        <label><input type="radio" name="click-target" value="origin" /> Origin</label>
+        <label><input type="radio" name="click-target" value="dest" checked /> Destination</label>
+      </div>
+
+      <button id="plan-btn" class="primary-btn">Calculate Exposure & Optimal Window</button>
+
+      <div class="honest-box">
+        <h3>Guardrail & Honest Uncertainty Notice</h3>
+        <p>
+          All numbers are computed by the <strong>deterministic math engine</strong> (0% LLM math).
+          Route exposure differences combine live Open-Meteo regional PM<sub>2.5</sub> forecasts with explicitly
+          labeled corridor multipliers and 500-run Monte Carlo uncertainty bounds (P10–P90).
+        </p>
+      </div>
+    </section>
+
+    <!-- Center Map & Route Cards -->
+    <section class="panel map-panel">
+      <div id="map"></div>
+      <div class="map-legend">
+        <span><i class="dot dot-fast"></i> Route A: Fastest Arterial</span>
+        <span><i class="dot dot-low"></i> Route B: Lower-Exposure Alternative</span>
+      </div>
+
+      
+      <div class="validation-panel">
+        <h3>Spatial Accuracy Validation (Held-out CPCB Stations)</h3>
+        <div class="val-flex">
+          <button id="toggle-stations-btn" class="secondary-btn">Show CPCB Sensors</button>
+          <span id="val-status-text" class="sub-note">Load a route to validate against point sensors.</span>
+        </div>
+      </div>
+
+      <div id="route-cards" class="route-cards-grid"></div>
+    </section>
+
+    <!-- Right Results Panel: Leave-By Window, Mode Table & Assumptions -->
+    <section class="panel results-panel">
+      <h2>2. Leave-By Window (Next 12h)</h2>
+      <div id="leave-by-banner" class="highlight-banner">Calculating optimal window...</div>
+      <div id="timeline-bars" class="timeline-list"></div>
+
+      <h2>3. Mode-Aware Dose Comparison</h2>
+      <p class="sub-note">Inhaled PM<sub>2.5</sub> dose on Route A across transport modes:</p>
+      <div class="table-wrap">
+        <table id="mode-table">
+          <thead>
+            <tr>
+              <th>Mode</th>
+              <th>Time</th>
+              <th>Mean Dose (P10–P90)</th>
+              <th>Dose/km vs Car</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <h2>4. Transparent Assumptions & Citations</h2>
+      <ul id="assumptions-list" class="assumptions-list"></ul>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>AeroPace — Team Code Crusaders (FOET, University of Lucknow)</span>
+    <span id="attribution-text">Map data © OpenStreetMap contributors | Air Quality by Open-Meteo.com</span>
+  </footer>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
