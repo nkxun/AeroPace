@@ -3,7 +3,7 @@ target-version = "py311"
 line-length = 110
 
 [tool.coverage.run]
-source = ["app", "commute_agent", "data_clients", "engine", "provider_runtime"]
+source = ["app", "commute_agent", "data_clients", "engine", "provider_runtime", "tools.evaluate"]
 branch = true
 
 [tool.coverage.report]

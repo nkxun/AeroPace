@@ -1,0 +1,13 @@
+*
+!Dockerfile
+!requirements.txt
+!app.py
+!engine.py
+!data_clients.py
+!provider_runtime.py
+!commute_agent.py
+!fallback_lucknow.json
+!static/
+!static/**
+!skills/
+!skills/**

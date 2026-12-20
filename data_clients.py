@@ -316,7 +316,7 @@ def pm_sensors(location):
     }
 
 
-async def read_station(location, key, now):
+async def read_station(location, key, now, *, target=None):
     try:
         ident = int(location["id"])
         provider = location["provider"]["name"].strip()
@@ -356,6 +356,14 @@ async def read_station(location, key, now):
 
     try:
         hourly = await asyncio.to_thread(model_hours, lat, lon, past_days=1)
+    except SOURCE_ERRORS:
+        return station
+    if target is not None:
+        try:
+            station["forecast_pm25"] = concentration(hourly[hour_key(target)])
+        except SOURCE_ERRORS:
+            station["forecast_pm25"] = None
+    try:
         station["model_pm25"] = concentration(hourly[hour_key(observed)])
         station["model_hour"] = hour_key(observed) + "+05:30"
     except SOURCE_ERRORS:
@@ -363,7 +371,7 @@ async def read_station(location, key, now):
     return station
 
 
-async def fetch_stations():
+async def fetch_stations(*, target=None, station_ids=None):
     key = openaq_key()
     if not key:
         return station_overlay("OpenAQ key not configured")
@@ -373,6 +381,8 @@ async def fetch_stations():
         locations = []
         for loc in response["results"]:
             try:
+                if station_ids is not None and loc["id"] not in station_ids:
+                    continue
                 if loc.get("isMonitor") and not loc.get("isMobile") and pm_sensors(loc):
                     locations.append(loc)
             except SOURCE_ERRORS:
@@ -380,7 +390,7 @@ async def fetch_stations():
     except SOURCE_ERRORS:
         return station_overlay("OpenAQ unavailable")
     now = datetime.now(IST)
-    results = await asyncio.gather(*(read_station(loc, key, now) for loc in locations[:10]))
+    results = await asyncio.gather(*(read_station(loc, key, now, target=target) for loc in locations[:10]))
     stations = [s for s in results if s]
     if not stations:
         return station_overlay("no valid observations within 3 hours")

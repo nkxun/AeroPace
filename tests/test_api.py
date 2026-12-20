@@ -150,6 +150,8 @@ class ServerTests(unittest.TestCase):
         self.assertNotIn("plan", unclear)
 
     def test_other_endpoints(self):
+        self.assertEqual(self.request("/api/health"), {"status": "ok", "version": app.VERSION})
+        self.provider.assert_not_called()
         for query in ("", "?query=", "?query=%20"):
             self.request("/api/chat" + query, 422)
         for value in ("-1", "", "nan", "inf", "bad"):

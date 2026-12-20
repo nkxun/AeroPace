@@ -1,5 +1,5 @@
 """
-AeroPace Deterministic Engine (Phase 1)
+AeroPace Deterministic Engine
 Computes mode-aware inhaled PM2.5 dose, Monte Carlo uncertainty bounds (10th-90th percentile),
 and optimal leave-by departure time windows without using any LLM or paid service.
 """

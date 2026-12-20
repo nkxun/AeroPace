@@ -100,6 +100,17 @@ class AirDataTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("api_key", model.kwargs)
         self.assertIn("latitude=26.8500", model.args[0])
 
+    async def test_capture_selects_only_requested_monitors_and_future_hour(self):
+        self.fetch.side_effect = [
+            {"results": [dict(self.location, id=2), self.location]},
+            {"results": [self.row]},
+            forecast(),
+        ]
+        result = await dc.fetch_stations(target=NOW + timedelta(hours=2), station_ids={1})
+        self.assertEqual(len(result["stations"]), 1)
+        self.assertEqual(result["stations"][0]["forecast_pm25"], 2)
+        self.assertEqual(result["stations"][0]["model_pm25"], 21)
+
     async def test_unmatched_observation_has_no_score(self):
         self.fetch.side_effect = [{"results": [self.location]}, {"results": [self.row]}, TimeoutError()]
         result = await app.get_stations()

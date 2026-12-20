@@ -1,5 +1,5 @@
 """
-AeroPace Phase 1 Server
+AeroPace Server
 Supports FastAPI/Uvicorn when installed, and includes a built-in zero-dependency
 Python standard library HTTP server fallback (`python app.py`) so it can run immediately
 even before installing pip packages.
@@ -263,7 +263,16 @@ async def get_stations(model_pm25: str = "0", demo: str = "0"):
     return data
 
 
+VERSION = "1.0.0"
+
+
+async def health():
+    """Process liveness only. No API keys, user inputs or provider checks."""
+    return {"status": "ok", "version": VERSION}
+
+
 ENDPOINTS = {
+    "/api/health": health,
     "/api/landmarks": get_landmarks,
     "/api/plan": compute_plan_payload,
     "/api/chat": chat_parser,
@@ -291,9 +300,9 @@ except ImportError:
     app = None
 else:
     app = FastAPI(
-        title="AeroPace Phase 1 MVP",
+        title="AeroPace",
         description="Deterministic commute PM2.5 inhaled-dose & departure-window planner for Lucknow",
-        version="1.0.0",
+        version=VERSION,
     )
 
     @app.exception_handler(InvalidInput)
@@ -366,7 +375,7 @@ class AeroPaceStdLibHandler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = 8000
-    print(f"AeroPace Phase 1 Server running at http://127.0.0.1:{port}")
+    print(f"AeroPace {VERSION} running at http://127.0.0.1:{port}")
     server = ThreadingHTTPServer(("127.0.0.1", port), AeroPaceStdLibHandler)
     try:
         server.serve_forever()

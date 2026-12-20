@@ -6,6 +6,10 @@ Created and developed solely by [Nishant (@nkxun)](https://github.com/nkxun) for
 
 **Status**  This is a working prototype. Route differences and uncertainty ranges are model assumptions. The estimates have not been independently validated. Use the app for exploration only. It provides neither navigation guidance nor medical advice.
 
+![AeroPace demo showing the FOET cycling trip, hourly estimates and recommended departure](docs/demo.png)
+
+[API and deployment](docs/operations.md) · [Station evaluation](docs/evaluation.md) · [Release notes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
 ## Run locally
 
 Use Python 3.11 or 3.12. The built-in server runs without extra Python packages. An optional key enables station observations. If you already have a checkout, open a terminal in its root and skip the clone step.
@@ -48,6 +52,25 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8000
 ```
+
+## How a request becomes a recommendation
+
+```mermaid
+flowchart LR
+    UI[Browser] --> API[Python HTTP server]
+    API --> Agent[Chat rules and optional local Qwen]
+    Agent --> Plan[Validated trip]
+    API --> Plan
+    Plan --> F[Open-Meteo forecast or demo]
+    Plan --> R[OSRM route or distance estimate]
+    F --> E[Dose and deadline calculations]
+    R --> E
+    E --> UI
+    API --> S[OpenAQ station overlay]
+    S --> UI
+```
+
+The station overlay provides context. It does not change the trip estimate. The [evaluation tool](tools/evaluate.py) runs separately and stores data only when explicitly invoked.
 
 ## Try a commute
 
@@ -164,7 +187,7 @@ The optional mean absolute difference compares observations with CAMS ambient co
 
 ## Run the checks
 
-GitHub Actions runs the offline Python suite on Python 3.11 and 3.12 for pushes and pull requests. The first run uses the built-in server alone. A second run exercises both servers and requires at least 85% combined statement and branch coverage across the five application modules. The tests use local fixtures and loopback HTTP servers. They need no API key or local model.
+GitHub Actions runs the offline Python suite on Python 3.11 and 3.12 for pushes and pull requests. The first run uses the built-in server alone. A second run exercises both servers and requires at least 85% combined statement and branch coverage across the application and evaluation modules. The tests use local fixtures and loopback HTTP servers. They need no API key or local model.
 
 To reproduce the checks, use a virtual environment and Node.js 22. Run these commands from the repository root. Installing the development dependencies requires internet access.
 
@@ -188,7 +211,7 @@ Both servers return HTTP 422 with JSON fields `field` and `detail` for invalid q
 
 ## Roadmap
 
-- Evaluate predictions against held-out observations and simple baselines.
+- Collect a prospective dataset with permission and publish paired station error metrics using the [evaluation protocol](docs/evaluation.md).
 - Calibrate uncertainty ranges against independent trip observations.
 - Evaluate the local model on a larger multilingual set of commute queries.
 
