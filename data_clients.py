@@ -28,6 +28,7 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     dp = math.radians(lat2 - lat1)
     dl = math.radians(lon2 - lon1)
     a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    a = min(1.0, max(0.0, a))  # Roundoff near antipodal points
     return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
@@ -264,7 +265,7 @@ async def fetch_routes(lat1: float, lon1: float, lat2: float, lon2: float) -> Di
         }
     except Exception as exc:
         # ... fallback logic remains same
-        straight_km = max(haversine_km(lat1, lon1, lat2, lon2), 0.5)
+        straight_km = haversine_km(lat1, lon1, lat2, lon2)
         est_dist_a = straight_km * 1.28
         est_dur_a = (est_dist_a / 24.0) * 60.0
 

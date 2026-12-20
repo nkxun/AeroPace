@@ -99,14 +99,14 @@ def evaluate_routes_and_modes(
     and scans the next 12 hours of forecast data to find the optimal leave-by departure window.
     """
     if selected_mode not in MODE_PARAMETERS:
-        selected_mode = "cycle"
+        raise ValueError("Unsupported travel mode")
 
     mode_cfg = MODE_PARAMETERS[selected_mode]
     evaluated_routes = []
 
-    for idx, r in enumerate(routes):
-        dist_km = max(r["distance_km"], 0.1)
-        base_motor_hr = max(r["duration_min"] / 60.0, 0.02)
+    for r in routes:
+        dist_km = r["distance_km"]
+        base_motor_hr = r["duration_min"] / 60.0
         mode_duration_hr = base_motor_hr * mode_cfg["speed_factor"]
         mode_duration_min = round(mode_duration_hr * 60.0, 1)
 
@@ -142,8 +142,10 @@ def evaluate_routes_and_modes(
     lowest_dose_route = min(evaluated_routes, key=lambda x: x["dose_ug"]["mean_ug"])
 
     # Mode comparison table for the primary (fastest) route
-    primary_dist_km = fastest_route["distance_km"]
-    primary_base_hr = fastest_route["base_motor_duration_min"] / 60.0
+    # A short route can round to zero on the display. Keep raw inputs for calculations.
+    primary = routes[evaluated_routes.index(fastest_route)]
+    primary_dist_km = primary["distance_km"]
+    primary_base_hr = primary["duration_min"] / 60.0
     primary_corridor = fastest_route["corridor_factor"]
 
     car_cfg = MODE_PARAMETERS["car"]
@@ -184,7 +186,8 @@ def evaluate_routes_and_modes(
         })
 
     # Departure window scan (next 12 hours on lowest-exposure route)
-    ref_duration_hr = lowest_dose_route["mode_duration_min"] / 60.0
+    reference = routes[evaluated_routes.index(lowest_dose_route)]
+    ref_duration_hr = reference["duration_min"] * mode_cfg["speed_factor"] / 60.0
     ref_corridor = lowest_dose_route["corridor_factor"]
     departure_windows = []
 

@@ -6,33 +6,73 @@ even before installing pip packages.
 """
 import asyncio
 import json
+import math
 import mimetypes
 from http.server import HTTPServer, BaseHTTPRequestHandler
+from inspect import signature
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlsplit, parse_qsl, unquote
 
-from data_clients import load_fallback_data, fetch_air_quality, fetch_routes, fetch_cpcb_stations
-from engine import evaluate_routes_and_modes, parse_hinglish_query, calculate_spatial_accuracy
+from data_clients import haversine_km, load_fallback_data, fetch_air_quality, fetch_routes, fetch_cpcb_stations
+from engine import MODE_PARAMETERS, evaluate_routes_and_modes, parse_hinglish_query, calculate_spatial_accuracy
 
-STATIC_DIR = Path(__file__).parent / "static"
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+STATIC_FILES = {"index.html", "app.js", "style.css"}
+MIN_TRIP_METRES = 10
+
+
+class InvalidInput(ValueError):
+    def __init__(self, field, message):
+        super().__init__(message)
+        self.payload = {"field": field, "detail": message}
+
+
+def number(field, raw, minimum, maximum=math.inf):
+    try:
+        value = float(raw)
+    except (ValueError, TypeError, OverflowError):
+        raise InvalidInput(field, f"{field} must be a number.") from None
+    if not math.isfinite(value) or not minimum <= value <= maximum:
+        bounds = f"between {minimum} and {maximum}" if math.isfinite(maximum) else f"at least {minimum}"
+        raise InvalidInput(field, f"{field} must be finite and {bounds}.")
+    return value
 
 
 async def compute_plan_payload(
-    orig_lat: float = 26.9248,
-    orig_lon: float = 80.9366,
-    dest_lat: float = 26.8467,
-    dest_lon: float = 80.9462,
+    orig_lat: str = "26.9248",
+    orig_lon: str = "80.9366",
+    dest_lat: str = "26.8467",
+    dest_lon: str = "80.9462",
     mode: str = "cycle",
-    departure_offset_hr: int = 0
+    departure_offset_hr: str = "0",
 ):
+    orig_lat = number("orig_lat", orig_lat, -90, 90)
+    orig_lon = number("orig_lon", orig_lon, -180, 180)
+    dest_lat = number("dest_lat", dest_lat, -90, 90)
+    dest_lon = number("dest_lon", dest_lon, -180, 180)
+    if mode not in MODE_PARAMETERS:
+        raise InvalidInput("mode", "Choose one of: " + ", ".join(MODE_PARAMETERS))
+    if str(departure_offset_hr) not in {str(i) for i in range(12)}:
+        raise InvalidInput("departure_offset_hr", "Choose a whole hour from 0 to 11.")
+    departure_offset_hr = int(departure_offset_hr)
+    if haversine_km(orig_lat, orig_lon, dest_lat, dest_lon) * 1000 < MIN_TRIP_METRES:
+        raise InvalidInput("destination", f"Choose locations at least {MIN_TRIP_METRES} metres apart.")
+
     mid_lat = (orig_lat + dest_lat) / 2.0
     mid_lon = (orig_lon + dest_lon) / 2.0
 
     aq_data = await fetch_air_quality(mid_lat, mid_lon, departure_hour_offset=departure_offset_hr)
     routing_data = await fetch_routes(orig_lat, orig_lon, dest_lat, dest_lon)
 
+    routes = routing_data["routes"]
+    if not routes or any(
+        not math.isfinite(r[key]) or r[key] <= 0
+        for r in routes for key in ("distance_km", "duration_min")
+    ):
+        raise InvalidInput("destination", "No usable route. Choose locations farther apart.")
+
     evaluation = evaluate_routes_and_modes(
-        routes=routing_data["routes"],
+        routes=routes,
         current_pm25=aq_data["active_pm25"],
         hourly_forecast=aq_data["hourly_forecast"],
         selected_mode=mode
@@ -51,58 +91,76 @@ async def compute_plan_payload(
     }
 
 
-# Optional FastAPI app object (used when running `uvicorn app:app --reload`)
-try:
-    from fastapi import FastAPI, Query
-    from fastapi.staticfiles import StaticFiles
-    from fastapi.responses import FileResponse, JSONResponse
+async def get_landmarks():
+    return {"landmarks": load_fallback_data()["landmarks"]}
 
+
+async def chat_parser(query: str = ""):
+    if not query.strip():
+        raise InvalidInput("query", "Enter a commute request.")
+    return parse_hinglish_query(query.strip(), load_fallback_data()["landmarks"])
+
+
+async def get_stations(model_pm25: str = "0"):
+    concentration = number("model_pm25", model_pm25, 0)
+    data = await fetch_cpcb_stations()
+    data["validation"] = calculate_spatial_accuracy(concentration, data["stations"])
+    if any(isinstance(v, float) and not math.isfinite(v) for v in data["validation"].values()):
+        raise InvalidInput("model_pm25", "Concentration is too large for comparison.")
+    return data
+
+
+ENDPOINTS = {
+    "/api/landmarks": get_landmarks,
+    "/api/plan": compute_plan_payload,
+    "/api/chat": chat_parser,
+    "/api/stations": get_stations,
+}
+
+
+def static_file(path):
+    name = "index.html" if path in ("/", "/index.html") else path.removeprefix("/static/")
+    if name not in STATIC_FILES:
+        return None
+    try:
+        candidate = (STATIC_DIR / name).resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    if candidate.is_relative_to(STATIC_DIR) and candidate.is_file():
+        return candidate
+    return None
+
+
+try:
+    from fastapi import FastAPI, HTTPException
+    from fastapi.responses import FileResponse, JSONResponse
+except ImportError:
+    app = None
+else:
     app = FastAPI(
         title="AeroPace Phase 1 MVP",
         description="Deterministic commute PM2.5 inhaled-dose & departure-window planner for Lucknow",
-        version="1.0.0"
+        version="1.0.0",
     )
-    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    @app.exception_handler(InvalidInput)
+    async def invalid_input(request, exc):
+        return JSONResponse(exc.payload, status_code=422)
 
     @app.get("/")
+    @app.get("/index.html", include_in_schema=False)
     async def index():
-        return FileResponse(str(STATIC_DIR / "index.html"))
+        return await asset("index.html")
 
-    @app.get("/api/landmarks")
-    async def get_landmarks():
-        fb = load_fallback_data()
-        return JSONResponse({"landmarks": fb["landmarks"]})
+    @app.get("/static/{name}", include_in_schema=False)
+    async def asset(name: str):
+        file_path = static_file("/static/" + name)
+        if file_path is None:
+            raise HTTPException(404, "File Not Found")
+        return FileResponse(file_path)
 
-    @app.get("/api/plan")
-    async def plan_commute(
-        orig_lat: float = Query(26.9248),
-        orig_lon: float = Query(80.9366),
-        dest_lat: float = Query(26.8467),
-        dest_lon: float = Query(80.9462),
-        mode: str = Query("cycle"),
-        departure_offset_hr: int = Query(0, ge=0, le=11)
-    ):
-        payload = await compute_plan_payload(
-            orig_lat, orig_lon, dest_lat, dest_lon, mode, departure_offset_hr
-        )
-        return JSONResponse(payload)
-
-
-    @app.get("/api/chat")
-    async def chat_parser(query: str = Query(..., description="Hinglish natural language query")):
-        fb = load_fallback_data()
-        parsed = parse_hinglish_query(query, fb["landmarks"])
-        return JSONResponse(parsed)
-
-    @app.get("/api/stations")
-    async def get_stations(model_pm25: float = Query(0.0)):
-        st_data = await fetch_cpcb_stations()
-        validation = calculate_spatial_accuracy(model_pm25, st_data["stations"])
-        st_data["validation"] = validation
-        return JSONResponse(st_data)
-
-except ImportError:
-    app = None
+    for path, endpoint in ENDPOINTS.items():
+        app.add_api_route(path, endpoint, methods=["GET"])
 
 
 class AeroPaceStdLibHandler(BaseHTTPRequestHandler):
@@ -129,45 +187,23 @@ class AeroPaceStdLibHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self):
-        parsed = urlparse(self.path)
-        path = parsed.path
-
-        if path == "/" or path == "/index.html":
-            return self._send_file(STATIC_DIR / "index.html")
-        if path.startswith("/static/"):
-            rel = path.replace("/static/", "", 1)
-            return self._send_file(STATIC_DIR / rel)
-        if path == "/api/landmarks":
-            fb = load_fallback_data()
-            return self._send_json({"landmarks": fb["landmarks"]})
-        if path == "/api/plan":
-            qs = parse_qs(parsed.query)
-            orig_lat = float(qs.get("orig_lat", [26.9248])[0])
-            orig_lon = float(qs.get("orig_lon", [80.9366])[0])
-            dest_lat = float(qs.get("dest_lat", [26.8467])[0])
-            dest_lon = float(qs.get("dest_lon", [80.9462])[0])
-            mode = qs.get("mode", ["cycle"])[0]
-            offset = int(qs.get("departure_offset_hr", [0])[0])
-            payload = asyncio.run(
-                compute_plan_payload(orig_lat, orig_lon, dest_lat, dest_lon, mode, offset)
-            )
+        parsed = urlsplit(self.path)
+        path = unquote(parsed.path)
+        endpoint = ENDPOINTS.get(path)
+        if endpoint:
+            params = dict(parse_qsl(parsed.query, keep_blank_values=True))
+            # Match FastAPI: ignore unrelated keys and use the last repeated value.
+            allowed = signature(endpoint).parameters
+            kwargs = {k: v for k, v in params.items() if k in allowed}
+            try:
+                payload = asyncio.run(endpoint(**kwargs))
+            except InvalidInput as exc:
+                return self._send_json(exc.payload, 422)
             return self._send_json(payload)
 
-        
-        if path == "/api/chat":
-            qs = parse_qs(parsed.query)
-            query_str = qs.get("query", [""])[0]
-            fb = load_fallback_data()
-            parsed_res = parse_hinglish_query(query_str, fb["landmarks"])
-            return self._send_json(parsed_res)
-            
-        if path == "/api/stations":
-            qs = parse_qs(parsed.query)
-            model_pm25 = float(qs.get("model_pm25", [0.0])[0])
-            st_data = asyncio.run(fetch_cpcb_stations())
-            st_data["validation"] = calculate_spatial_accuracy(model_pm25, st_data["stations"])
-            return self._send_json(st_data)
-
+        file_path = static_file(path)
+        if file_path is not None:
+            return self._send_file(file_path)
         self.send_error(404, "Not Found")
 
 

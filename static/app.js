@@ -18,6 +18,8 @@ const modeSelect = document.getElementById("mode-select");
 const offsetSlider = document.getElementById("offset-slider");
 const offsetLabel = document.getElementById("offset-label");
 const planBtn = document.getElementById("plan-btn");
+const planError = document.getElementById("plan-error");
+let planRequest;
 
 
 // Chat Intent Parser
@@ -175,6 +177,10 @@ modeSelect.addEventListener("change", runPlan);
 planBtn.addEventListener("click", runPlan);
 
 async function runPlan() {
+  planRequest?.abort();
+  const request = new AbortController();
+  planRequest = request;
+  planError.hidden = true;
   planBtn.textContent = "Calculating...";
   planBtn.disabled = true;
 
@@ -188,14 +194,24 @@ async function runPlan() {
   });
 
   try {
-    const res = await fetch(`/api/plan?${params.toString()}`);
+    const res = await fetch(`/api/plan?${params.toString()}`, { signal: request.signal });
     const payload = await res.json();
+    if (request !== planRequest) return;
+    if (!res.ok) {
+      throw new Error(res.status === 422 ? payload.detail : "Could not calculate this trip.");
+    }
     renderPlan(payload);
   } catch (err) {
+    if (request !== planRequest) return;
+    planError.textContent = `${err.message} Any results still shown are from the previous trip.`;
+    planError.hidden = false;
+    document.getElementById("leave-by-banner").textContent = "No recommendation for this request.";
     console.error("Failed to fetch plan:", err);
   } finally {
-    planBtn.textContent = "Calculate Exposure & Optimal Window";
-    planBtn.disabled = false;
+    if (request === planRequest) {
+      planBtn.textContent = "Calculate Exposure & Optimal Window";
+      planBtn.disabled = false;
+    }
   }
 }
 

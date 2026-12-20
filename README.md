@@ -96,7 +96,11 @@ A seeded simulation draws 500 samples from an assumed log-normal distribution an
 | [skills/](skills/) | Proposed workflows for station readings, commute planning, departure times and explanations |
 | [tools/validate_skills.py](tools/validate_skills.py) | Skill metadata checks run by GitHub Actions |
 
-Run `python tools/validate_skills.py` on Windows or `python3 tools/validate_skills.py` on macOS/Linux. This checks skill files only. There is currently no automated application test suite.
+Run `python tools/validate_skills.py` on Windows or `python3 tools/validate_skills.py` on macOS/Linux. This checks skill files only. Run the offline HTTP tests with `python -m unittest discover -v` (or `python3` on macOS/Linux). They exercise the built-in server and also FastAPI when the optional requirements are installed.
+
+## Request validation
+
+Both servers return HTTP 422 with JSON fields `field` and `detail` for invalid query values. The planner accepts finite latitudes from -90 to 90 and longitudes from -180 to 180. Choose points at least 10 metres apart, a mode of `car`, `auto`, `cycle` or `walk`, and a departure offset of 0 to 11 whole hours. Blank chat queries and negative or non-finite station comparison values are rejected.
 
 ## Roadmap
 
