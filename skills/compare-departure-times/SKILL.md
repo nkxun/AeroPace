@@ -14,4 +14,4 @@ license: MIT
 ## Output (proposed)
 A list of departure slots with arrival time and relative dose, and the suggested window.
 
-**Guardrail:** never estimate concentration, dose, probability or travel time yourself. Call the engine and quote what it returns. The engine is planned and not yet built, so the interface below is a proposal.
+**Guardrail:** never estimate concentration, dose, probability or travel time yourself. Call the engine and quote what it returns. The Python engine exists, but this skill is a proposed workflow. If a result is unavailable, say so.

@@ -1,14 +1,111 @@
 # AeroPace
 
-**An open-weight AI agent that plans when and how to travel with less air-pollution exposure.**
+AeroPace is a local web app for exploring how route, departure time and travel mode affect estimated PM2.5 exposure on a commute in Lucknow, India.
 
-AeroPace runs a small open-weight language model locally (through Ollama or llama.cpp). It turns English or Hinglish requests such as *"I need to travel across the city this afternoon. Is there a less polluted route, and would leaving a little later make a difference?"* into structured calls to [Agent Skills](https://agentskills.io/). A deterministic, tested engine produces every number. The model understands the request, picks skills and explains the result, quoting assumptions and uncertainty.
+Created and developed solely by [Nishant (@nkxun)](https://github.com/nkxun) for Hacktoberfest Hack Day 2026.
 
-> **Status: early skeleton for Hacktoberfest Hack Day 2026.** The skills are defined; the engine and UI are under construction (see the roadmap). Nothing here has been measured or validated yet.
+**Status**  This is a working prototype. Route differences and uncertainty ranges are model assumptions. The estimates have not been independently validated. Use the app for exploration only. It provides neither navigation guidance nor medical advice.
 
-Demo city: **LUCKNOW** · Team: **CODE CRUSADERS**
+## Run locally
 
-## The problem
+Use Python 3.11 or 3.12. The built-in server needs no extra Python packages or API keys. If you already have a checkout, open a terminal in its root and skip the clone step.
+
+```sh
+git clone https://github.com/nkxun/AeroPace.git
+cd AeroPace
+```
+
+**Windows PowerShell**
+
+```powershell
+python app.py
+```
+
+**macOS or Linux**
+
+```sh
+python3 app.py
+```
+
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Stop the server with Ctrl+C.
+
+### Optional FastAPI server
+
+Choose this option for interactive [API documentation](http://127.0.0.1:8000/docs). Run only one server on port 8000 at a time.
+
+**Windows PowerShell**
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8000
+```
+
+**macOS or Linux**
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8000
+```
+
+## Try a commute
+
+1. Start with FOET to Hazratganj. Choose cycling, walking, car or auto-rickshaw/two-wheeler.
+2. Compare estimated travel time and dose on the route cards. Check the data source badges and each route's geometry label.
+3. Move the departure slider to compare a later trip. The 12-hour chart still starts from the current hour.
+4. Try `Hazratganj se FOET cycle se jaana hai` in the chat box. Check the selected landmarks and time before relying on the result. The parser uses keyword rules and can silently select defaults.
+
+## How estimates work
+
+The server requests a regional PM2.5 forecast at the trip midpoint and driving routes between the endpoints. The Python engine estimates inhaled mass for a trip using
+
+```text
+dose (ug) = ambient PM2.5 (ug/m3) x mode factor x corridor factor
+            x ventilation (m3/hour) x duration (hours)
+```
+
+A seeded simulation draws 500 samples from an assumed log-normal distribution and reports the 10th and 90th percentiles. These describe model variability. Real-world coverage has not been measured.
+
+| Input | Current behavior and limitations |
+| --- | --- |
+| Air quality | [CAMS global forecasts via Open-Meteo](https://open-meteo.com/en/docs/air-quality-api) have roughly 45 km grid spacing over Lucknow. The engine uses one concentration for the trip. Missing data can trigger a bundled profile or a default value even under a live label. |
+| Routes | [OSRM](https://project-osrm.org/) uses [OpenStreetMap](https://www.openstreetmap.org/copyright) driving routes for every mode. Travel times are scaled. Pedestrian and cycling access is unverified. Simulated curves may cross buildings. |
+| Route comparison | The model assigns a lower concentration multiplier to alternatives without measuring traffic or pollution along either route. Displayed reductions are hypothetical. |
+| Stations | [OpenAQ retired v2](https://docs.openaq.org/errors/gone). The station panel can show bundled examples under a validation heading. Disregard the accuracy score. No held-out evaluation has been completed. |
+| Time | The app labels hours as IST but reads the server's local clock. Use India Standard Time on the host for the demo. |
+
+**Network and privacy**  The server runs locally. Planning sends coordinates to OSRM and the trip midpoint to Open-Meteo. The browser requests Leaflet from unpkg and map tiles from OpenStreetMap. The backend has fallback data, but a fresh browser session still needs internet access for the map library.
+
+## Troubleshooting
+
+- If `python` is unavailable on Windows, try `py -3 --version` and use `py -3` in place of `python` for the commands above.
+- If the port is busy, stop the previous server or run Uvicorn with `--port 8001` and open the matching URL.
+- If the map or controls stay empty, check connectivity to unpkg and open [the landmarks endpoint](http://127.0.0.1:8000/api/landmarks) to verify the server is responding.
+- If a fallback badge appears, the provider request failed or returned unusable data. The app does not read a WAQI token or require a `.env` file.
+
+## Repository guide
+
+| Path | Purpose |
+| --- | --- |
+| [app.py](app.py) | Built-in HTTP server and optional FastAPI routes for landmarks, planning, chat and stations |
+| [data_clients.py](data_clients.py) | Provider requests and fallback selection |
+| [engine.py](engine.py) | Dose estimates, mode comparison, departure scoring and keyword parser |
+| [fallback_lucknow.json](fallback_lucknow.json) | Six landmarks, hourly example profile and four demonstration stations |
+| [static/](static/) | HTML, CSS and Leaflet interface |
+| [skills/](skills/) | Proposed workflows for station readings, commute planning, departure times and explanations |
+| [tools/validate_skills.py](tools/validate_skills.py) | Skill metadata checks run by GitHub Actions |
+
+Run `python tools/validate_skills.py` on Windows or `python3 tools/validate_skills.py` on macOS/Linux. This checks skill files only. There is currently no automated application test suite.
+
+## Roadmap
+
+- Improve input checks, error reporting and automated tests across both servers.
+- Restore station data with timestamps and source details. Evaluate predictions against held-out observations and simple baselines.
+- Add mode-specific routing, arrival deadlines and exposure calculations across forecast hours.
+- Connect the skill definitions to an optional local open-weight model for English and Hinglish requests. Keep numerical calculations in Python.
+
+## Research background
 
 An AQI number describes a place, not a trip. Published studies suggest that mode, time and route all change what a commuter breathes:
 
@@ -16,60 +113,8 @@ An AQI number describes a place, not a trip. Published studies suggest that mode
 - In New Delhi auto-rickshaws, in-vehicle PM2.5 was about 1.5 times the simultaneous ambient level ([Apte et al., *Atmospheric Environment*, 2011](https://depts.washington.edu/airqual/Marshall_29.pdf)).
 - In Indo-Gangetic Plain winters, a shallower boundary layer and weaker winds reduce ventilation roughly fourfold ([Ojha et al., *Scientific Reports*, 2020](https://pmc.ncbi.nlm.nih.gov/articles/PMC7125076)).
 
-Google Maps shows an air-quality layer by location. IIT Kharagpur's DRUM prototype offers least-exposure routing, simulated on Delhi corridors, with departure-time forecasting and non-motorised modes listed as future work (mid-2025 reports). AeroPace aims to add departure-time advice, mode-aware dose and honest uncertainty.
+These studies motivate the project. They do not validate the current Lucknow estimates.
 
-## How it works
+## License and attribution
 
-```mermaid
-flowchart LR
-  U["User<br/>English or Hinglish"] --> A["Agent<br/>open-weight model + skill loader"]
-  A --> S["Agent Skills"]
-  S --> E["Deterministic engine"]
-  D[("OpenStreetMap, CAMS via Open-Meteo, CPCB via WAQI")] --> E
-  E --> R["Answer with uncertainty"]
-  R --> M["Map UI"]
-```
-
-**Guardrail: the language model never computes exposure.** Concentrations, dose and Monte Carlo uncertainty come from the engine (OSMnx/NetworkX routing graph, hourly concentration estimates, mode-aware inhaled-dose model). The model only chooses skills and explains.
-
-### Agent Skills
-
-Each skill is a folder with a `SKILL.md` (YAML front matter with `name` and `description`) and optional `references/`, following the [Agent Skills specification](https://agentskills.io/specification). Skills load on demand.
-
-| Skill | Purpose |
-| --- | --- |
-| [`read-station-data`](skills/read-station-data/SKILL.md) | Fetch and summarise recent station readings and forecast shape, with data age |
-| [`plan-commute`](skills/plan-commute/SKILL.md) | Compare fastest and lower-exposure routes for a mode |
-| [`compare-departure-times`](skills/compare-departure-times/SKILL.md) | Compare departure slots and suggest a leave-by window |
-| [`explain-tradeoff`](skills/explain-tradeoff/SKILL.md) | Explain results in plain English or Hindi with assumptions and uncertainty |
-
-Validate them locally: `python tools/validate_skills.py` (also runs in CI).
-
-## Open-source stack
-
-Python · FastAPI · OSMnx / NetworkX · Ollama or llama.cpp · Leaflet · an open-weight instruct model (Qwen, Gemma or Llama family; final pick after a latency test on a laptop). Runs locally, no paid API, privacy-friendly.
-
-## Roadmap
-
-| Item | Status |
-| --- | --- |
-| Skill definitions (`skills/`) and validator | done in this skeleton |
-| Hourly station and forecast logger | planned |
-| Routing graph, deterministic dose engine, Monte Carlo uncertainty | planned |
-| FastAPI service and Leaflet map UI | planned |
-| Validation: held-out-station error below a city-median baseline; short-term forecast error below persistence | target |
-| Under 3 seconds per query; at least 4 of 5 test users understand the uncertainty | target |
-| Crowdsourced low-cost sensors, higher-resolution data, more cities | planned |
-| Hindi voice input with an open-source speech model, contribution guide | planned |
-
-## Limits and honesty
-
-- Public data are sparse: a city like LUCKNOW has only a handful of reporting stations, so street-level values are **estimated, not measured**.
-- Route-level differences are **model assumptions**. Time-of-day effects are better supported than street-level ones.
-- AeroPace shows relative exposure. It is **not medical advice**, and no health benefit is claimed.
-
-## Data, attribution and licences
-
-- Code: MIT (see [LICENSE](LICENSE)).
-- Map data © OpenStreetMap contributors (ODbL). Air-quality forecasts: CAMS via Open-Meteo, with attribution. Station data: CPCB via WAQI; a WAQI token is required, so check their terms and keep it in `.env`.
-- Model weights are **not** included and carry their own licences. Check the licence of the model you choose.
+AeroPace code is available under the [MIT License](LICENSE). Map data &copy; [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL). Routing by OSRM. Air quality forecasts from the Copernicus Atmosphere Monitoring Service (CAMS) via [Open-Meteo](https://open-meteo.com/en/docs/air-quality-api).

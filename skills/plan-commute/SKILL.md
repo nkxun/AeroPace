@@ -14,4 +14,4 @@ license: MIT
 ## Output (proposed)
 Per route: travel time, relative dose, probability of beating the fastest route.
 
-**Guardrail:** never estimate concentration, dose, probability or travel time yourself. Call the engine and quote what it returns. The engine is planned and not yet built, so the interface below is a proposal.
+**Guardrail:** never estimate concentration, dose, probability or travel time yourself. Call the engine and quote what it returns. The Python engine exists, but this skill is a proposed workflow. If a result is unavailable, say so.
