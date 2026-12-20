@@ -6,12 +6,8 @@ license: MIT
 
 # Compare departure times
 
-## Steps
-1. Take the route and mode from plan-commute, plus the arrive-by time.
-2. Ask the engine for dose and arrival time for departure slots over the next hours.
-3. Report the best window and what it costs in time.
+Use a precise IST departure, relative offset or arrival deadline. Preserve other form selections. Ask for clarification for vague times or departures outside the supported horizon.
 
-## Output (proposed)
-A list of departure slots with arrival time and relative dose, and the suggested window.
+Use the planner's departure windows and report the suggested departure, arrival, extra wait and estimated dose. If no slot meets the deadline, say so.
 
-**Guardrail:** never estimate concentration, dose, probability or travel time yourself. Call the engine and quote what it returns. The Python engine exists, but this skill is a proposed workflow. If a result is unavailable, say so.
+**Guardrail:** Use only values returned by the Python engine or provider handlers. Never invent missing readings, times, doses or probabilities.

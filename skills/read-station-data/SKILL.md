@@ -6,16 +6,8 @@ license: MIT
 
 # Read station data
 
-Use this skill first when a plan needs current conditions.
-
-## Steps
-1. Ask the engine for the latest station readings and the forecast shape for the demo city.
-2. Report how old each reading is and which stations have gaps.
-3. State that the city has only a handful of stations, so street-level values are estimated.
-
-## Output (proposed)
-Stations with value, unit and timestamp, plus the forecast shape for the next hours.
-
-**Guardrail:** never estimate concentration, dose, probability or travel time yourself. Call the engine and quote what it returns. The Python engine exists, but this skill is a proposed workflow. If a result is unavailable, say so.
+Use the station handler for observations near Lucknow. Identify the provider, age and units in the map popup. Show only matched model comparisons. Label demo stations clearly.
 
 See [data sources](references/data-sources.md).
+
+**Guardrail:** Use only values returned by the Python engine or provider handlers. Never invent missing readings, times, doses or probabilities.

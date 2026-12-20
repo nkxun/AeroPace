@@ -1,6 +1,7 @@
 """Offline HTTP contract tests shared by both server implementations."""
 from datetime import datetime
 import json
+import os
 import socket
 import threading
 import time
@@ -47,6 +48,7 @@ class ServerTests(unittest.TestCase):
             cls.ports.append(sock.getsockname()[1])
 
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, AEROPACE_OLLAMA="0", OPENAQ_API_KEY=""))
         clock = self.enterContext(patch("data_clients.datetime"))
         clock.now.return_value = datetime(2026, 1, 1, 12, 30, tzinfo=IST)
         self.provider = self.enterContext(patch("data_clients._sync_get_json", side_effect=TimeoutError))
@@ -115,6 +117,20 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(len(ev["departure_windows"]), 10)
         self.assertEqual(ev["departure_windows"][0]["iso_time"], ev["selected_departure"])
         self.assertIsNone(ev["best_departure_window"])
+
+    def test_chat_execution_and_explicit_departure(self):
+        with patch("app.datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2026, 1, 1, 12, 30, tzinfo=IST)
+            plan = self.request("/api/plan?depart_at=2026-01-01T14:15")
+            self.assertEqual(plan["evaluation"]["selected_departure"], "2026-01-01T14:15:00+05:30")
+            self.request("/api/plan?depart_at=2026-01-01T14:15&departure_offset_hr=2", 422)
+            self.request("/api/plan?depart_at=2026-01-02T14:15", 422)
+        trip = self.request("/api/chat?query=to+FOET+from+Hazratganj+by+car&execute=1")
+        self.assertEqual(trip["plan"]["origin"]["lat"], 26.8467)
+        self.assertEqual(trip["plan"]["evaluation"]["selected_mode"], "car")
+        unclear = self.request("/api/chat?query=Lucknow+FOET+to+Charbagh+later&execute=1")
+        self.assertTrue(unclear["needs_clarification"])
+        self.assertNotIn("plan", unclear)
 
     def test_other_endpoints(self):
         for query in ("", "?query=", "?query=%20"):

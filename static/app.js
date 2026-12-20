@@ -15,6 +15,7 @@ const origLonInput = document.getElementById("orig-lon");
 const destLatInput = document.getElementById("dest-lat");
 const destLonInput = document.getElementById("dest-lon");
 const modeSelect = document.getElementById("mode-select");
+const departAt = document.getElementById("depart-at");
 const arriveBy = document.getElementById("arrive-by");
 const offsetSlider = document.getElementById("offset-slider");
 const offsetLabel = document.getElementById("offset-label");
@@ -28,36 +29,78 @@ const chatInput = document.getElementById("chat-input");
 const chatBtn = document.getElementById("chat-btn");
 const chatRes = document.getElementById("chat-response");
 
+function tripParams() {
+  return new URLSearchParams({
+    orig_lat: origLatInput.value,
+    orig_lon: origLonInput.value,
+    dest_lat: destLatInput.value,
+    dest_lon: destLonInput.value,
+    mode: modeSelect.value,
+    depart_at: departAt.value,
+    arrive_by: arriveBy.value,
+    departure_offset_hr: departAt.value ? "0" : offsetSlider.value
+  });
+}
+
+function showDeparture() {
+  offsetLabel.textContent = departAt.value ? departAt.value.replace("T", " ") + " IST"
+    : Number(offsetSlider.value) === 0 ? "Leave now" : "In " + offsetSlider.value + " hr";
+}
+
+chatInput.addEventListener("keydown", event => {
+  if (event.key === "Enter" && !event.isComposing) chatBtn.click();
+});
+
 chatBtn.addEventListener("click", async () => {
   const query = chatInput.value.trim();
   if (!query) return;
-  chatBtn.textContent = "...";
+  const params = tripParams();
+  const before = params.toString();
+  params.set("query", query);
+  params.set("execute", "1");
+  chatBtn.disabled = true;
+  chatRes.classList.remove("hidden");
+  chatRes.textContent = "Checking your request...";
   try {
-    const res = await fetch(`/api/chat?query=${encodeURIComponent(query)}`);
+    const res = await fetch("/api/chat?" + params);
     const data = await res.json();
-    
-    chatRes.textContent = data.explanation;
-    chatRes.classList.remove("hidden");
-    
-    // Update form controls
-    modeSelect.value = data.parsed_mode;
-    origSelect.value = data.parsed_origin;
-    destSelect.value = data.parsed_destination;
-    offsetSlider.value = data.parsed_offset;
-    offsetLabel.textContent = data.parsed_offset === 0 ? "Leave Now (+0 hr)" : `Leave in +${data.parsed_offset} hr`;
-    
-    // Trigger plan update if origin and destination are valid landmarks
-    if (landmarksData[data.parsed_origin] && landmarksData[data.parsed_destination]) {
-      origLatInput.value = landmarksData[data.parsed_origin].lat;
-      origLonInput.value = landmarksData[data.parsed_origin].lon;
-      destLatInput.value = landmarksData[data.parsed_destination].lat;
-      destLonInput.value = landmarksData[data.parsed_destination].lon;
-      runPlan();
+    if (!res.ok) throw new Error(data.detail || "Unable to interpret this trip.");
+    if (before !== tripParams().toString() || query !== chatInput.value.trim()) {
+      chatRes.textContent = "Your inputs changed. Ask again to use the latest selections.";
+      return;
     }
+    chatRes.textContent = data.explanation + " (" + data.parser + ")";
+    if (data.needs_clarification) return;
+    if (data.station_data) {
+      if (!toggleStationsBtn.disabled) await showStations(data.station_data);
+      return;
+    }
+    if (!data.plan) return;
+    planRequest?.abort();
+    planRequest = null;
+    planBtn.disabled = false;
+    planBtn.textContent = "Compare departures";
+    planError.hidden = true;
+    if (data.parsed_mode) modeSelect.value = data.parsed_mode;
+    if (data.parsed_origin && data.parsed_destination) {
+      origSelect.value = data.parsed_origin;
+      destSelect.value = data.parsed_destination;
+      origLatInput.value = data.plan.origin.lat;
+      origLonInput.value = data.plan.origin.lon;
+      destLatInput.value = data.plan.destination.lat;
+      destLonInput.value = data.plan.destination.lon;
+    }
+    if (data.parsed_offset != null || data.depart_at) {
+      offsetSlider.value = data.parsed_offset ?? 0;
+      departAt.value = data.depart_at || "";
+      showDeparture();
+    }
+    if (data.arrive_by) arriveBy.value = data.arrive_by;
+    renderPlan(data.plan);
   } catch (err) {
-    console.error(err);
+    chatRes.textContent = err.message;
   } finally {
-    chatBtn.textContent = "Parse";
+    chatBtn.disabled = false;
   }
 });
 
@@ -143,12 +186,20 @@ toggleStationsBtn.addEventListener("click", async () => {
     valStatusText.textContent = "Stations hidden.";
     return;
   }
+  showStations();
+});
+
+async function showStations(data) {
   toggleStationsBtn.disabled = true;
   toggleStationsBtn.textContent = "Loading...";
   try {
-    const res = await fetch("/api/stations");
-    if (!res.ok) throw new Error("Station request failed");
-    const data = await res.json();
+    if (!data) {
+      const res = await fetch("/api/stations");
+      if (!res.ok) throw new Error("Station request failed");
+      data = await res.json();
+    }
+    stationLayers.forEach(layer => map.removeLayer(layer));
+    stationLayers = [];
     for (const st of data.stations) {
       const icon = L.divIcon({
         className: "station-marker-icon",
@@ -182,19 +233,25 @@ toggleStationsBtn.addEventListener("click", async () => {
   } finally {
     toggleStationsBtn.disabled = false;
   }
-});
+}
 
 offsetSlider.addEventListener("input", () => {
-  const v = parseInt(offsetSlider.value, 10);
-  offsetLabel.textContent = v === 0 ? "Leave Now (+0 hr)" : `Leave in +${v} hr`;
+  departAt.value = "";
+  showDeparture();
 });
 
+departAt.addEventListener("change", () => {
+  offsetSlider.value = 0;
+  showDeparture();
+  runPlan();
+});
 offsetSlider.addEventListener("change", runPlan);
 arriveBy.addEventListener("change", runPlan);
 modeSelect.addEventListener("change", runPlan);
 planBtn.addEventListener("click", runPlan);
 
 async function runPlan() {
+  chatRes.classList.add("hidden");
   planRequest?.abort();
   const request = new AbortController();
   planRequest = request;
@@ -202,16 +259,7 @@ async function runPlan() {
   planBtn.textContent = "Calculating...";
   planBtn.disabled = true;
 
-  const params = new URLSearchParams({
-    orig_lat: origLatInput.value,
-    orig_lon: origLonInput.value,
-    dest_lat: destLatInput.value,
-    dest_lon: destLonInput.value,
-    mode: modeSelect.value,
-    arrive_by: arriveBy.value,
-    departure_offset_hr: offsetSlider.value
-  });
-
+  const params = tripParams();
   try {
     const res = await fetch(`/api/plan?${params.toString()}`, { signal: request.signal });
     const payload = await res.json();

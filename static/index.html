@@ -29,13 +29,13 @@
     <section class="panel controls-panel">
       
       <div class="chat-box">
-        <h3>Ask in English or Hinglish</h3>
-        <p class="sub-note">e.g. "Hazratganj se FOET cycle se jaana hai, sham ko"</p>
+        <h3>Ask in English, Hindi or Hinglish</h3>
+        <p class="sub-note">e.g. "Hazratganj se FOET cycle se jaana hai"</p>
         <div class="chat-input-group">
-          <input type="text" id="chat-input" placeholder="Type your commute plan..." />
-          <button id="chat-btn">Parse</button>
+          <input type="text" id="chat-input" maxlength="500" aria-label="Commute request" placeholder="Type your commute plan..." />
+          <button id="chat-btn">Ask</button>
         </div>
-        <div id="chat-response" class="chat-response hidden"></div>
+        <div id="chat-response" role="status" class="chat-response hidden"></div>
       </div>
 
       <h2>1. Commute Parameters</h2>
@@ -73,6 +73,11 @@
           Earliest departure: <strong id="offset-label">Leave Now (+0 hr)</strong>
         </label>
         <input type="range" id="offset-slider" min="0" max="11" value="0" />
+      </div>
+
+      <div class="form-group">
+        <label for="depart-at">Exact earliest departure (optional, IST)</label>
+        <input id="depart-at" type="datetime-local" />
       </div>
 
       <div class="form-group">

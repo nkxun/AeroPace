@@ -54,7 +54,30 @@ python3 -m venv .venv
 1. Start with FOET to Hazratganj. Choose cycling, walking, car or auto-rickshaw/two-wheeler.
 2. Compare estimated travel time and dose on the route cards. Check the data source badges and each route's geometry label.
 3. Set the earliest departure with the slider. Optionally enter an arrival date and time in IST. The chart compares hourly departures from that selection through 11 hours from now. Late options remain visible but cannot win.
-4. Try `Hazratganj se FOET cycle se jaana hai` in the chat box. Check the selected landmarks and time before relying on the result. The parser uses keyword rules and can silently select defaults.
+4. Try `Hazratganj se FOET cycle se jaana hai` in the chat box. Check the selected landmarks, mode and departure. Fields omitted from a request retain their current form values.
+
+## Ask AeroPace
+
+The app supports short English, Hindi and Hinglish requests for the six Lucknow presets. You can also select custom pins and ask about the current trip. Use the complete request again after a clarification. Chat has no conversation memory.
+
+| Example | Action |
+| --- | --- |
+| `Walk to FOET from Hazratganj` | Plan a walking trip in the specified direction |
+| `गोमती नगर से चारबाग पैदल` | Plan a walking trip and explain the result in Hindi |
+| `FOET se Charbagh cycle se 2 ghante baad` | Compare departures beginning two hours from now |
+| `Leave at 18:30` or `Arrive by 7 pm` | Change one IST time on the selected trip |
+| `Show stations` | Show the Lucknow station overlay |
+| `Why this route?` | Explain the selected commute using the engine results |
+
+Use a specific time for vague periods like “evening”. A clock time that has passed rolls forward to the next day unless you specify today. Departures must be within 12 hours. To set both times, use the form. Changing the slider clears the exact time.
+
+### Optional local model
+
+Install [Ollama](https://ollama.com/download), start it and run `ollama pull qwen3:0.6b` once. AeroPace uses [Qwen3 0.6B](https://ollama.com/library/qwen3:0.6b) on loopback port 11434. The weights are separate from this repository. No cloud model is required. To skip inference, set `$env:AEROPACE_OLLAMA="0"` in PowerShell or `export AEROPACE_OLLAMA=0` in Bash before starting the server.
+
+The local classifier receives the request text and skill descriptions. It selects from four allowed skills or asks for clarification. Python validates the selection, extracts places and times, runs the providers and engine, and formats the explanation from computed values. The UI shows whether Qwen3 or the rule fallback handled the query. Unsupported phrasing can still be misclassified. Requests use GET and may appear in local server logs, so avoid private information in chat.
+
+`/api/chat?query=walk` returns a parsed intent. Use `execute=1` to run a skill with the same trip parameters as `/api/plan`. Provide both endpoints and a mode through the text or form. The response carries a plan, station data or a clarification. The plan endpoint accepts `depart_at=YYYY-MM-DDTHH:MM` in IST with a zero departure offset.
 
 ## How estimates work
 
@@ -110,10 +133,11 @@ The optional mean absolute difference compares observations with CAMS ambient co
 | --- | --- |
 | [app.py](app.py) | Built-in HTTP server and optional FastAPI routes for landmarks, planning, chat and stations |
 | [data_clients.py](data_clients.py) | Provider requests and fallback selection |
-| [engine.py](engine.py) | Dose estimates, mode comparison, departure scoring and keyword parser |
+| [engine.py](engine.py) | Dose estimates, mode comparison and departure scoring |
+| [commute_agent.py](commute_agent.py) | Local skill selection, language rules and explanations |
 | [fallback_lucknow.json](fallback_lucknow.json) | Six landmarks, hourly example profile and four demonstration stations |
 | [static/](static/) | HTML, CSS and Leaflet interface |
-| [skills/](skills/) | Proposed workflows for station readings, commute planning, departure times and explanations |
+| [skills/](skills/) | Skill descriptions used for local classification and workflow documentation |
 | [tools/validate_skills.py](tools/validate_skills.py) | Skill metadata checks run by GitHub Actions |
 
 Run `python tools/validate_skills.py` on Windows or `python3 tools/validate_skills.py` on macOS/Linux. This checks skill files only. Run the offline HTTP tests with `python -m unittest discover -v` (or `python3` on macOS/Linux). They exercise the built-in server and also FastAPI when the optional requirements are installed.
@@ -127,7 +151,7 @@ Both servers return HTTP 422 with JSON fields `field` and `detail` for invalid q
 - Improve input checks, error reporting and automated tests across both servers.
 - Evaluate predictions against held-out observations and simple baselines.
 - Calibrate uncertainty ranges against independent trip observations.
-- Connect the skill definitions to an optional local open-weight model for English and Hinglish requests. Keep numerical calculations in Python.
+- Evaluate the local model on a larger multilingual set of commute queries.
 
 ## Research background
 

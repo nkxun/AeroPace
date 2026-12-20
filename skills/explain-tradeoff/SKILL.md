@@ -6,11 +6,8 @@ license: MIT
 
 # Explain trade-off
 
-## Steps
-1. Restate the result in plain language, in the user's language (English or Hindi).
-2. Quote the engine's assumptions, data age and uncertainty.
-3. Show the trade-off between time and exposure, not only the benefit.
+Use the current plan or requested endpoints. Explain the route and departure trade-off in English, Hindi or Hinglish. Include the estimated dose interval and the time cost of waiting. The panel supplies the source and model assumptions.
 
 Follow the [claims policy](references/claims-policy.md).
 
-**Guardrail:** never estimate concentration, dose, probability or travel time yourself. Call the engine and quote what it returns. The Python engine exists, but this skill is a proposed workflow. If a result is unavailable, say so.
+**Guardrail:** Use only values returned by the Python engine or provider handlers. Never invent missing readings, times, doses or probabilities.

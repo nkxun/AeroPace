@@ -256,66 +256,6 @@ def evaluate_routes_and_modes(routes, hourly_forecast, selected_mode="cycle", *,
     }
 
 
-def parse_hinglish_query(query: str, landmarks: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Deterministic rule-based NLP intent parser.
-    Fulfills the 'Ask in English or Hinglish' requirement without needing a heavy local LLM.
-    """
-    q = query.lower()
-    
-    # 1. Extract Mode
-    mode = "cycle"  # default
-    if any(w in q for w in ["car", "gaadi", "drive", "4 wheeler", "four wheeler"]):
-        mode = "car"
-    elif any(w in q for w in ["auto", "rickshaw", "scooter", "bike", "2 wheeler", "two wheeler", "motorcycle"]):
-        mode = "auto"
-    elif any(w in q for w in ["walk", "paidal", "pedestrian", "foot"]):
-        mode = "walk"
-    elif any(w in q for w in ["cycle", "bicycle", "bicycling"]):
-        mode = "cycle"
-
-    # 2. Extract Departure Time Offset
-    offset = 0
-    if any(w in q for w in ["kal", "tomorrow", "subah", "morning", "sham", "evening", "raat", "night", "baad", "later"]):
-        # Simple heuristic: if they mention later/tomorrow/evening, suggest checking +2 hours as a demo
-        offset = 2
-    if "now" in q or "abhi" in q:
-        offset = 0
-
-    # 3. Extract Origin & Destination (Look for sequence 'from X' or 'X se')
-    found_lms = []
-    for key, info in landmarks.items():
-        # Match by key or by first part of the name
-        main_name = info["name"].split(",")[0].lower()
-        if key in q or main_name in q or main_name.replace(" ", "") in q:
-            found_lms.append((q.find(main_name) if main_name in q else q.find(key), key))
-    
-    # Sort by appearance in the string
-    found_lms.sort(key=lambda x: x[0])
-    keys_only = [k for idx, k in found_lms]
-
-    orig_key = keys_only[0] if len(keys_only) > 0 else "foet_lu"
-    dest_key = keys_only[1] if len(keys_only) > 1 else ("hazratganj" if orig_key != "hazratganj" else "charbagh")
-
-    # Handle explicit "to" or "tak" indicating destination
-    if len(keys_only) == 1:
-        if " to " in q or " tak " in q:
-            # The found landmark is likely the destination
-            dest_key = keys_only[0]
-            orig_key = "foet_lu" if dest_key != "foet_lu" else "hazratganj"
-
-    mode_label = MODE_PARAMETERS[mode]["label"]
-    orig_name = landmarks[orig_key]["name"].split(",")[0]
-    dest_name = landmarks[dest_key]["name"].split(",")[0]
-
-    return {
-        "parsed_mode": mode,
-        "parsed_origin": orig_key,
-        "parsed_destination": dest_key,
-        "parsed_offset": offset,
-        "explanation": f"I understood you want to travel from {orig_name} to {dest_name} by {mode_label}."
-    }
-
 def compare_stations(stations):
     """Descriptive comparison only. These observations are not a held-out test."""
     errors = [
