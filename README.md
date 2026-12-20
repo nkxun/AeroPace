@@ -162,7 +162,25 @@ The optional mean absolute difference compares observations with CAMS ambient co
 | [skills/](skills/) | Skill descriptions used for local classification and workflow documentation |
 | [tools/validate_skills.py](tools/validate_skills.py) | Skill metadata checks run by GitHub Actions |
 
-Run `python tools/validate_skills.py` on Windows or `python3 tools/validate_skills.py` on macOS/Linux. This checks skill files only. Run `node tests/route_render.js` for frontend checks. Run the offline HTTP tests with `python -m unittest discover -v` (or `python3` on macOS/Linux). They exercise the built-in server and also FastAPI when the optional requirements are installed.
+## Run the checks
+
+GitHub Actions runs the offline Python suite on Python 3.11 and 3.12 for pushes and pull requests. The first run uses the built-in server alone. A second run exercises both servers and requires at least 85% combined statement and branch coverage across the five application modules. The tests use local fixtures and loopback HTTP servers. They need no API key or local model.
+
+To reproduce the checks, use a virtual environment and Node.js 22. Run these commands from the repository root. Installing the development dependencies requires internet access.
+
+```sh
+python -S -m unittest discover -s tests -t . -v
+python -m pip install -r requirements-dev.txt
+python -m coverage run -m unittest discover -s tests -t . -v
+python -m coverage report
+ruff check .
+ruff format --check .
+python tools/validate_skills.py
+node --check static/app.js
+node tests/route_render.js
+```
+
+Skill validation checks required metadata and rejects empty skill directories. The repository tests also check local README links, the documented chat examples and every skill registered by the agent.
 
 ## Request validation
 
@@ -170,7 +188,6 @@ Both servers return HTTP 422 with JSON fields `field` and `detail` for invalid q
 
 ## Roadmap
 
-- Improve input checks, error reporting and automated tests across both servers.
 - Evaluate predictions against held-out observations and simple baselines.
 - Calibrate uncertainty ranges against independent trip observations.
 - Evaluate the local model on a larger multilingual set of commute queries.

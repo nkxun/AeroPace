@@ -22,16 +22,26 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((r["parsed_origin"], r["parsed_destination"]), ("gomti_nagar", "charbagh"))
         self.assertEqual(r["parsed_mode"], "walk")
         self.assertTrue(r["needs_clarification"])
-        for query in ("To FOET from Hazratganj", "Hazratganj se FOET cycle se jaana hai",
-                      "हजरतगंज से एफओईटी तक साइकिल"):
+        for query in (
+            "To FOET from Hazratganj",
+            "Hazratganj se FOET cycle se jaana hai",
+            "हजरतगंज से एफओईटी तक साइकिल",
+        ):
             r = await agent.interpret(query, NOW)
             self.assertEqual((r["parsed_origin"], r["parsed_destination"]), ("hazratganj", "foet_lu"))
             self.assertFalse(r["needs_clarification"])
 
     async def test_no_guesses_or_network_for_ambiguous_queries(self):
-        for query in ("Lucknow FOET to Charbagh later", "Hazratganj se FOET sham ko",
-                      "FOET to airport", "walk or cycle", "FOET to FOET", "what is a carpet?",
-                      "FOET to Charbagh at 25:00", "FOET to Charbagh in 14 hours"):
+        for query in (
+            "Lucknow FOET to Charbagh later",
+            "Hazratganj se FOET sham ko",
+            "FOET to airport",
+            "walk or cycle",
+            "FOET to FOET",
+            "what is a carpet?",
+            "FOET to Charbagh at 25:00",
+            "FOET to Charbagh in 14 hours",
+        ):
             with self.subTest(query=query):
                 r = await app.chat_parser(query, execute="1")
                 self.assertTrue(r["needs_clarification"])
@@ -52,8 +62,9 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await agent.interpret("tomorrow 9 AM", NOW))["needs_clarification"])
 
     async def test_keep_pin_coordinates_and_existing_deadline(self):
-        result = await app.chat_parser("why this route?", "1", "walk", "26.9", "80.9",
-                                       "26.88", "80.91", "2", "", "2099-01-01T01:00")
+        result = await app.chat_parser(
+            "why this route?", "1", "walk", "26.9", "80.9", "26.88", "80.91", "2", "", "2099-01-01T01:00"
+        )
         self.assertEqual(result["skill"], "explain-tradeoff")
         self.assertEqual(result["plan"]["origin"]["lat"], 26.9)
         self.assertEqual(result["plan"]["departure_offset_hr"], 2)
@@ -73,8 +84,11 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         conn = self.enterContext(patch("commute_agent.HTTPConnection")).return_value
         response = conn.getresponse.return_value
         response.status = 200
-        for choice in ({"skill": "read-station-data"}, {"skill": "bad"},
-                       {"skill": "plan-commute", "parsed_origin": "foet_lu"}):
+        for choice in (
+            {"skill": "read-station-data"},
+            {"skill": "bad"},
+            {"skill": "plan-commute", "parsed_origin": "foet_lu"},
+        ):
             response.read.return_value = json.dumps({"message": {"content": json.dumps(choice)}})
             result = await agent.interpret("How is the smog?", NOW)
             self.assertEqual(result["needs_clarification"], len(choice) > 1 or choice["skill"] == "bad")

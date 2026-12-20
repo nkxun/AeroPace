@@ -1,4 +1,5 @@
 """Route selection, provenance and mode-specific timing without live requests."""
+
 import unittest
 from unittest.mock import patch
 
@@ -27,14 +28,18 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         return await fetch_routes(*TRIP, mode)
 
     async def test_mode_specific_time_used_once(self):
-        for mode, network, minutes in (("walk", "foot", 10), ("cycle", "bike", 10),
-                                       ("car", "car", 10), ("auto", "car", 11)):
+        for mode, network, minutes in (
+            ("walk", "foot", 10),
+            ("cycle", "bike", 10),
+            ("car", "car", 10),
+            ("auto", "car", 11),
+        ):
             with self.subTest(mode=mode):
                 data = await self.request(route(), mode=mode)
                 self.assertIn("routed-" + network + "/", self.fetch.call_args.args[0])
-                ev = evaluate_routes_and_modes(data["routes"], [
-                    {"pm25": 40, "time_label": "now", "iso_time": "2026-01-01T12:00"}
-                ], mode)
+                ev = evaluate_routes_and_modes(
+                    data["routes"], [{"pm25": 40, "time_label": "now", "iso_time": "2026-01-01T12:00"}], mode
+                )
                 selected = next(m for m in ev["mode_comparison"] if m["mode_key"] == mode)
                 self.assertEqual(selected["duration_min"], minutes)
                 self.assertEqual(ev["routes"][0]["mode_duration_min"], minutes)
@@ -48,9 +53,15 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(data["routes"]), 1)
 
     async def test_malformed_and_similar_options_do_not_replace_primary(self):
-        data = await self.request(route(), {}, route(duration=0), route(),
-                                  route([80.9414, 26.88575]), route([80.9415, 26.88575]),
-                                  route([float("nan"), 26.9]))
+        data = await self.request(
+            route(),
+            {},
+            route(duration=0),
+            route(),
+            route([80.9414, 26.88575]),
+            route([80.9415, 26.88575]),
+            route([float("nan"), 26.9]),
+        )
         self.assertEqual(len(data["routes"]), 1)
         self.assertFalse(data["routes"][0]["is_simulated_geometry"])
 

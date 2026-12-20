@@ -1,6 +1,9 @@
 __pycache__/
 *.pyc
 .venv/
+.coverage
+.ruff_cache/
+htmlcov/
 .env
 *.db
 *.duckdb

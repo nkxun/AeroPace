@@ -1,4 +1,5 @@
 """Open-Meteo, OSRM and optional OpenAQ v3 clients for the Lucknow prototype."""
+
 import asyncio
 import json
 import math
@@ -34,7 +35,16 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 IST = timezone(timedelta(hours=5, minutes=30))
 UNIT = "\u00b5g/m\u00b3"
-SOURCE_ERRORS = (HTTPException, OSError, ValueError, KeyError, TypeError, IndexError, OverflowError, AttributeError)
+SOURCE_ERRORS = (
+    HTTPException,
+    OSError,
+    ValueError,
+    KeyError,
+    TypeError,
+    IndexError,
+    OverflowError,
+    AttributeError,
+)
 MAX_AGE = timedelta(hours=3)
 
 
@@ -105,8 +115,13 @@ async def fetch_air_quality(lat: float, lon: float, departure_hour_offset: int =
     forecast = []
     for i, value in enumerate(values):
         dt = start + timedelta(hours=i)
-        forecast.append({"iso_time": dt.isoformat(timespec="minutes"),
-                         "time_label": dt.strftime("%H:00 IST"), "pm25": value})
+        forecast.append(
+            {
+                "iso_time": dt.isoformat(timespec="minutes"),
+                "time_label": dt.strftime("%H:00 IST"),
+                "pm25": value,
+            }
+        )
     selected = forecast[departure_hour_offset]
     return {
         "is_live": live,
@@ -144,8 +159,7 @@ def route_samples(points):
             start += lengths[segment]
             segment += 1
         fraction = (target - start) / lengths[segment]
-        samples.append([a + fraction * (b - a)
-                        for a, b in zip(points[segment], points[segment + 1])])
+        samples.append([a + fraction * (b - a) for a, b in zip(points[segment], points[segment + 1])])
     return samples
 
 
@@ -159,30 +173,29 @@ def parse_routes(raw_routes, origin, destination):
             if not all(math.isfinite(v) and v > 0 for v in (distance, duration)):
                 continue
             coords = [[lat, lon] for lon, lat in raw["geometry"]["coordinates"]]
-            if len(coords) < 2 or any(not (-90 <= lat <= 90 and -180 <= lon <= 180)
-                                      for lat, lon in coords):
+            if len(coords) < 2 or any(not (-90 <= lat <= 90 and -180 <= lon <= 180) for lat, lon in coords):
                 continue
-            if (haversine_km(*origin, *coords[0]) > 0.15 or
-                    haversine_km(*destination, *coords[-1]) > 0.15):
+            if haversine_km(*origin, *coords[0]) > 0.15 or haversine_km(*destination, *coords[-1]) > 0.15:
                 continue
             sampled = route_samples(coords)
         except SOURCE_ERRORS:
             continue
-        if samples and sum(haversine_km(*a, *b) >= 0.03
-                           for a, b in zip(samples[0], sampled)) < 3:
+        if samples and sum(haversine_km(*a, *b) >= 0.03 for a, b in zip(samples[0], sampled)) < 3:
             continue
         samples.append(sampled)
         letter = "AB"[len(routes)]
-        routes.append({
-            "route_id": "route_" + letter.lower(),
-            "name": "Route " + letter,
-            "distance_km": distance,
-            "duration_min": duration,
-            "geometry": coords,
-            "is_simulated_geometry": False,
-            "corridor_factor": 1.0,
-            "corridor_assumption_note": "Regional PM2.5 only. No street-level traffic adjustment.",
-        })
+        routes.append(
+            {
+                "route_id": "route_" + letter.lower(),
+                "name": "Route " + letter,
+                "distance_km": distance,
+                "duration_min": duration,
+                "geometry": coords,
+                "is_simulated_geometry": False,
+                "corridor_factor": 1.0,
+                "corridor_assumption_note": "Regional PM2.5 only. No street-level traffic adjustment.",
+            }
+        )
         if len(routes) == 2:
             break
     return routes
@@ -210,8 +223,12 @@ async def fetch_routes(lat1, lon1, lat2, lon2, mode, *, demo=False):
         "?alternatives=true&overview=full&geometries=geojson&radiuses=150;150"
     )
     try:
-        data = None if demo else await asyncio.to_thread(
-            ROUTE_CACHE.get, url, lambda: _street_routes(url, (lat1, lon1), (lat2, lon2))
+        data = (
+            None
+            if demo
+            else await asyncio.to_thread(
+                ROUTE_CACHE.get, url, lambda: _street_routes(url, (lat1, lon1), (lat2, lon2))
+            )
         )
     except NoRoute:
         return {"routes": []}
@@ -225,24 +242,32 @@ async def fetch_routes(lat1, lon1, lat2, lon2, mode, *, demo=False):
     if data is None:
         # Preserve the offline calculator without drawing a fictitious street route.
         from engine import MODE_PARAMETERS
+
         distance = haversine_km(lat1, lon1, lat2, lon2) * 1.28
         return {
             "is_live_routing": False,
             "routing_source": "DEMO: distance estimate only" if demo else "DEMO: routing unavailable",
-            "routes": [{
-                "route_id": "demo", "name": "Illustrative trip",
-                "distance_km": distance,
-                "duration_min": 60 * distance / MODE_PARAMETERS[mode]["speed_kmh"],
-                "geometry": [], "is_simulated_geometry": True,
-                "corridor_factor": 1.0,
-                "corridor_assumption_note": "Straight-line distance times 1.28. No street path verified.",
-            }],
+            "routes": [
+                {
+                    "route_id": "demo",
+                    "name": "Illustrative trip",
+                    "distance_km": distance,
+                    "duration_min": 60 * distance / MODE_PARAMETERS[mode]["speed_kmh"],
+                    "geometry": [],
+                    "is_simulated_geometry": True,
+                    "corridor_factor": 1.0,
+                    "corridor_assumption_note": "Straight-line distance times 1.28. No street path verified.",
+                }
+            ],
         }
 
     # Auto and car share geometry. Apply the approximation only to a fresh copy.
     routes = [
-        dict(r, duration_min=r["duration_min"] * (1.1 if mode == "auto" else 1),
-             geometry=[point.copy() for point in r["geometry"]])
+        dict(
+            r,
+            duration_min=r["duration_min"] * (1.1 if mode == "auto" else 1),
+            geometry=[point.copy() for point in r["geometry"]],
+        )
         for r in data
     ]
     label = "driving approximation (+10% time)" if mode == "auto" else profile
@@ -276,14 +301,17 @@ def station_overlay(reason):
     return {
         "is_live": False,
         "source_label": f"DEMO: illustrative stations only ({reason})",
-        "stations": [dict(s, unit=UNIT, provider="Demo", observed_at=None,
-                          age_minutes=None, model_pm25=None) for s in examples],
+        "stations": [
+            dict(s, unit=UNIT, provider="Demo", observed_at=None, age_minutes=None, model_pm25=None)
+            for s in examples
+        ],
     }
 
 
 def pm_sensors(location):
     return {
-        sensor["id"] for sensor in location["sensors"]
+        sensor["id"]
+        for sensor in location["sensors"]
         if sensor["parameter"]["name"] == "pm25" and mass_unit(sensor["parameter"]["units"])
     }
 
@@ -297,9 +325,7 @@ async def read_station(location, key, now):
         sensors = pm_sensors(location)
         if not provider or not sensors or not (-90 <= lat <= 90 and -180 <= lon <= 180):
             return None
-        latest = await asyncio.to_thread(
-            _sync_get_json, f"{OPENAQ}/locations/{ident}/latest", api_key=key
-        )
+        latest = await asyncio.to_thread(_sync_get_json, f"{OPENAQ}/locations/{ident}/latest", api_key=key)
         candidates = []
         for row in latest["results"]:
             try:
@@ -314,9 +340,15 @@ async def read_station(location, key, now):
             return None
         observed, pm25 = max(candidates)
         station = {
-            "name": location["name"], "provider": provider, "location_id": ident,
-            "lat": lat, "lon": lon, "pm25": pm25, "unit": UNIT,
-            "observed_at": observed.isoformat(), "age_minutes": int((now - observed).total_seconds() // 60),
+            "name": location["name"],
+            "provider": provider,
+            "location_id": ident,
+            "lat": lat,
+            "lon": lon,
+            "pm25": pm25,
+            "unit": UNIT,
+            "observed_at": observed.isoformat(),
+            "age_minutes": int((now - observed).total_seconds() // 60),
             "model_pm25": None,
         }
     except SOURCE_ERRORS:
@@ -353,6 +385,8 @@ async def fetch_stations():
     if not stations:
         return station_overlay("no valid observations within 3 hours")
     return {
-        "is_live": True, "source_label": "Recent PM2.5 observations via OpenAQ",
-        "stations": stations, "retrieved_at": now.isoformat(timespec="seconds"),
+        "is_live": True,
+        "source_label": "Recent PM2.5 observations via OpenAQ",
+        "stations": stations,
+        "retrieved_at": now.isoformat(timespec="seconds"),
     }

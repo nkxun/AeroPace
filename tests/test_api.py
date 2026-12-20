@@ -1,4 +1,5 @@
 """Offline HTTP contract tests shared by both server implementations."""
+
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -33,6 +34,7 @@ class ServerTests(unittest.TestCase):
 
         if app.app is not None:
             import uvicorn
+
             sock = socket.socket()
             cls.addClassCleanup(sock.close)
             sock.bind(("127.0.0.1", 0))

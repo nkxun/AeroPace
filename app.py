@@ -4,6 +4,7 @@ Supports FastAPI/Uvicorn when installed, and includes a built-in zero-dependency
 Python standard library HTTP server fallback (`python app.py`) so it can run immediately
 even before installing pip packages.
 """
+
 import asyncio
 import json
 import math
@@ -16,7 +17,15 @@ from inspect import signature
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qsl, unquote
 
-from data_clients import IST, haversine_km, load_fallback_data, fetch_air_quality, fetch_routes, fetch_stations, station_overlay
+from data_clients import (
+    IST,
+    haversine_km,
+    load_fallback_data,
+    fetch_air_quality,
+    fetch_routes,
+    fetch_stations,
+    station_overlay,
+)
 from engine import ForecastGap, MODE_PARAMETERS, evaluate_routes_and_modes, compare_stations
 from provider_runtime import event
 from commute_agent import TIME_FORMAT, explain, interpret, localized
@@ -106,30 +115,45 @@ async def compute_plan_payload(
             raise InvalidInput("depart_at", "Choose a departure within the next 12 hours.")
         departure_offset_hr = int(elapsed // 3600)
         forecast = aq_data["hourly_forecast"]
-        slot = next((row for row in forecast if row["iso_time"] ==
-                     exact.replace(minute=0).isoformat(timespec="minutes")), None)
+        slot = next(
+            (
+                row
+                for row in forecast
+                if row["iso_time"] == exact.replace(minute=0).isoformat(timespec="minutes")
+            ),
+            None,
+        )
         if slot is None:
             raise InvalidInput("depart_at", "The requested time has no forecast.")
         aq_data.update(departure_at=exact.isoformat(), valid_at=slot["iso_time"], active_pm25=slot["pm25"])
 
     routes = routing_data["routes"]
     if not routes or any(
-        not math.isfinite(r[key]) or r[key] <= 0
-        for r in routes for key in ("distance_km", "duration_min")
+        not math.isfinite(r[key]) or r[key] <= 0 for r in routes for key in ("distance_km", "duration_min")
     ):
-        raise InvalidInput("destination", "No usable route for this mode. Try different locations or another mode.")
+        raise InvalidInput(
+            "destination", "No usable route for this mode. Try different locations or another mode."
+        )
 
     try:
         evaluation = evaluate_routes_and_modes(
-            routes, aq_data["hourly_forecast"], mode,
+            routes,
+            aq_data["hourly_forecast"],
+            mode,
             departure=datetime.fromisoformat(aq_data["departure_at"]),
-            arrive_by=deadline, slot_count=12 - departure_offset_hr,
+            arrive_by=deadline,
+            slot_count=12 - departure_offset_hr,
         )
     except ForecastGap as exc:
         raise InvalidInput("departure_offset_hr", str(exc)) from exc
 
-    event("plan", "complete", started, forecast_live=aq_data["is_live"],
-          route_live=routing_data["is_live_routing"])
+    event(
+        "plan",
+        "complete",
+        started,
+        forecast_live=aq_data["is_live"],
+        route_live=routing_data["is_live_routing"],
+    )
     return {
         "origin": {"lat": orig_lat, "lon": orig_lon},
         "destination": {"lat": dest_lat, "lon": dest_lon},
@@ -138,9 +162,9 @@ async def compute_plan_payload(
         "air_quality": aq_data,
         "routing_meta": {
             "is_live_routing": routing_data["is_live_routing"],
-            "routing_source": routing_data["routing_source"]
+            "routing_source": routing_data["routing_source"],
         },
-        "evaluation": evaluation
+        "evaluation": evaluation,
     }
 
 
@@ -148,10 +172,19 @@ async def get_landmarks():
     return {"landmarks": load_fallback_data()["landmarks"]}
 
 
-async def chat_parser(query: str = "", execute: str = "0", mode: str = "",
-                      orig_lat: str = "", orig_lon: str = "", dest_lat: str = "", dest_lon: str = "",
-                      departure_offset_hr: str = "0", depart_at: str = "", arrive_by: str = "",
-                      demo: str = "0"):
+async def chat_parser(
+    query: str = "",
+    execute: str = "0",
+    mode: str = "",
+    orig_lat: str = "",
+    orig_lon: str = "",
+    dest_lat: str = "",
+    dest_lon: str = "",
+    departure_offset_hr: str = "0",
+    depart_at: str = "",
+    arrive_by: str = "",
+    demo: str = "0",
+):
     if not query.strip() or len(query) > 500:
         raise InvalidInput("query", "Enter a commute request of 1 to 500 characters.")
     if execute not in ("0", "1"):
@@ -164,9 +197,18 @@ async def chat_parser(query: str = "", execute: str = "0", mode: str = "",
     if result["skill"] == "read-station-data":
         stations = await get_stations(demo=demo)
         result["station_data"] = stations
-        result["explanation"] = stations["source_label"] + ". " + localized(lang, (
-            "Select a marker for the source and reading time.",
-            "स्रोत और समय के लिए नक्शे पर स्टेशन चुनें।", "Marker par source aur time dekhein."))
+        result["explanation"] = (
+            stations["source_label"]
+            + ". "
+            + localized(
+                lang,
+                (
+                    "Select a marker for the source and reading time.",
+                    "स्रोत और समय के लिए नक्शे पर स्टेशन चुनें।",
+                    "Marker par source aur time dekhein.",
+                ),
+            )
+        )
         return result
 
     landmarks = load_fallback_data()["landmarks"]
@@ -176,22 +218,40 @@ async def chat_parser(query: str = "", execute: str = "0", mode: str = "",
         dest_lat, dest_lon = landmarks[destination]["lat"], landmarks[destination]["lon"]
     mode = result["parsed_mode"] or mode
     if not mode or "" in (orig_lat, orig_lon, dest_lat, dest_lon):
-        result.update(needs_clarification=True, explanation=localized(lang, (
-            "Select both locations and a travel mode.", "दोनों जगह और यात्रा का साधन चुनें।",
-            "Dono jagah aur travel mode chunein.")))
+        result.update(
+            needs_clarification=True,
+            explanation=localized(
+                lang,
+                (
+                    "Select both locations and a travel mode.",
+                    "दोनों जगह और यात्रा का साधन चुनें।",
+                    "Dono jagah aur travel mode chunein.",
+                ),
+            ),
+        )
         return result
 
     if result["parsed_offset"] is not None:
         departure_offset_hr, depart_at = str(result["parsed_offset"]), ""
     elif result["depart_at"]:
         departure_offset_hr, depart_at = "0", result["depart_at"]
-    plan = await compute_plan_payload(orig_lat, orig_lon, dest_lat, dest_lon, mode,
-                                      departure_offset_hr, result["arrive_by"] or arrive_by, depart_at, demo)
+    plan = await compute_plan_payload(
+        orig_lat,
+        orig_lon,
+        dest_lat,
+        dest_lon,
+        mode,
+        departure_offset_hr,
+        result["arrive_by"] or arrive_by,
+        depart_at,
+        demo,
+    )
     result["plan"] = plan
     result["explanation"] = explain(plan, lang, result["skill"])
     if origin and destination:
-        result["explanation"] = (f"{landmarks[origin]['name']} → {landmarks[destination]['name']} · "
-                                 + result["explanation"])
+        result["explanation"] = (
+            f"{landmarks[origin]['name']} → {landmarks[destination]['name']} · " + result["explanation"]
+        )
     return result
 
 

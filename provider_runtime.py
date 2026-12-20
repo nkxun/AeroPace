@@ -1,4 +1,5 @@
 """Process-local storage and transport for blocking provider calls."""
+
 import json
 import logging
 import os
@@ -22,9 +23,16 @@ ROUTER = "https://routing.openstreetmap.de/"
 def event(provider, outcome, started, **fields):
     """Never log provider URLs, user queries, credentials or response bodies."""
     if LOG.isEnabledFor(logging.INFO):
-        LOG.info(json.dumps(dict(provider=provider, outcome=outcome,
-                                 elapsed_ms=round((time.monotonic() - started) * 1000, 1),
-                                 **fields)))
+        LOG.info(
+            json.dumps(
+                dict(
+                    provider=provider,
+                    outcome=outcome,
+                    elapsed_ms=round((time.monotonic() - started) * 1000, 1),
+                    **fields,
+                )
+            )
+        )
 
 
 class ProviderCache:
@@ -116,10 +124,13 @@ def get_json(url, timeout=4.0, *, api_key=None):
         except HTTPError as exc:
             if exc.fp is not None:
                 exc.close()
-            if (attempt or exc.code not in (502, 503, 504) or api_key
-                    or (exc.headers and exc.headers.get("Retry-After"))
-                    or deadline - time.monotonic() < 0.5):
+            if (
+                attempt
+                or exc.code not in (502, 503, 504)
+                or api_key
+                or (exc.headers and exc.headers.get("Retry-After"))
+                or deadline - time.monotonic() < 0.5
+            ):
                 raise
-            event("router" if url.startswith(ROUTER) else "forecast", "retry", started,
-                  status=exc.code)
+            event("router" if url.startswith(ROUTER) else "forecast", "retry", started, status=exc.code)
             time.sleep(0.2)

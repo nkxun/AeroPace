@@ -1,4 +1,5 @@
 """Offline checks for concurrent planning, reuse and transport limits."""
+
 import asyncio
 import json
 import threading
@@ -15,6 +16,26 @@ from tests.test_routing import TRIP, route
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_router_spacing_and_queue_timeout(self):
+        with (
+            patch("provider_runtime.time") as clock,
+            patch("provider_runtime._next_route_request", 0),
+            patch("provider_runtime.urllib.request.urlopen") as send,
+        ):
+            clock.monotonic.return_value = 100.0
+            clock.sleep.side_effect = lambda seconds: setattr(
+                clock.monotonic, "return_value", clock.monotonic.return_value + seconds
+            )
+            send.return_value.__enter__.return_value.read.return_value = b"{}"
+            get_json(dc.ROUTER)
+            with self.assertRaises(TimeoutError):
+                get_json(dc.ROUTER, timeout=0.5)
+            self.assertEqual(send.call_count, 1)
+            get_json(dc.ROUTER, timeout=2)
+            self.assertEqual(send.call_count, 2)
+            self.assertAlmostEqual(clock.monotonic(), 101.05)
+            self.assertAlmostEqual(send.call_args.kwargs["timeout"], 0.95)
+
     def test_expiration_eviction_and_failure_recovery(self):
         now = 0
         cache = ProviderCache("forecast", 10, 2, clock=lambda: now)
@@ -33,14 +54,17 @@ class RuntimeTests(unittest.TestCase):
     def test_retry_only_transient_public_requests_once(self):
         url = "https://example.org/"
         response = MagicMock()
-        response.__enter__.return_value.read.return_value = b'{}'
+        response.__enter__.return_value.read.return_value = b"{}"
         with patch("provider_runtime.urllib.request.urlopen") as send, patch("provider_runtime.time.sleep"):
             send.side_effect = [HTTPError(url, 502, "", {}, BytesIO()), response]
             self.assertEqual(get_json(url), {})
             self.assertEqual(send.call_count, 2)
             for status, headers, key, count in [
-                (504, {}, None, 2), (429, {}, None, 1), (400, {}, None, 1),
-                (503, {"Retry-After": "10"}, None, 1), (503, {}, "test", 1)
+                (504, {}, None, 2),
+                (429, {}, None, 1),
+                (400, {}, None, 1),
+                (503, {"Retry-After": "10"}, None, 1),
+                (503, {}, "test", 1),
             ]:
                 send.reset_mock()
                 send.side_effect = HTTPError(url, status, "", headers, BytesIO())
@@ -66,8 +90,9 @@ class PlanningTests(unittest.IsolatedAsyncioTestCase):
             return forecast()
 
         self.send.side_effect = provider
-        plans = await asyncio.gather(*(app.compute_plan_payload(departure_offset_hr=str(i))
-                                        for i in range(4)))
+        plans = await asyncio.gather(
+            *(app.compute_plan_payload(departure_offset_hr=str(i)) for i in range(4))
+        )
         self.assertEqual(self.send.call_count, 2)
         self.assertEqual([p["air_quality"]["active_pm25"] for p in plans], list(range(4)))
         self.assertTrue(all(p["routing_meta"]["is_live_routing"] for p in plans))

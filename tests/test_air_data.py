@@ -1,4 +1,5 @@
 """Fixed-time provider fixtures. No external network or account needed."""
+
 import os
 import unittest
 from datetime import datetime, timedelta
@@ -35,13 +36,20 @@ class AirDataTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.dict(os.environ, OPENAQ_API_KEY="test-key"))
         self.fetch = self.enterContext(patch("data_clients._sync_get_json"))
         self.location = {
-            "id": 1, "provider": {"name": "Example network"}, "name": "Station",
-            "isMonitor": True, "isMobile": False,
+            "id": 1,
+            "provider": {"name": "Example network"},
+            "name": "Station",
+            "isMonitor": True,
+            "isMobile": False,
             "coordinates": {"latitude": 26.85, "longitude": 80.94},
             "sensors": [{"id": 8, "parameter": {"name": "pm25", "units": "ug/m3"}}],
         }
-        self.row = {"locationsId": 1, "sensorsId": 8, "value": 30,
-                    "datetime": {"utc": "2026-01-01T18:00:00Z"}}
+        self.row = {
+            "locationsId": 1,
+            "sensorsId": 8,
+            "value": 30,
+            "datetime": {"utc": "2026-01-01T18:00:00Z"},
+        }
 
     async def test_forecast_includes_zero_and_correct_ist_offset(self):
         self.fetch.return_value = forecast()
@@ -57,8 +65,11 @@ class AirDataTests(unittest.IsolatedAsyncioTestCase):
             data["hourly"]["pm2_5"][3] = invalid
             self.fetch.return_value = data
             self.assertFalse((await dc.fetch_air_quality(26, 81))["is_live"])
-        for field, value in (("utc_offset_seconds", 0), ("hourly_units", {"pm2_5": "ppm"}),
-                             ("hourly", {"time": ["2000-01-01T00:00"], "pm2_5": [1]})):
+        for field, value in (
+            ("utc_offset_seconds", 0),
+            ("hourly_units", {"pm2_5": "ppm"}),
+            ("hourly", {"time": ["2000-01-01T00:00"], "pm2_5": [1]}),
+        ):
             self.fetch.return_value = {**forecast(), field: value}
             self.assertFalse((await dc.fetch_air_quality(26, 81))["is_live"])
 
@@ -96,9 +107,14 @@ class AirDataTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result["comparison"])
 
     async def test_invalid_readings_are_excluded(self):
-        for change in ({"value": -1}, {"value": None}, {"locationsId": 2}, {"sensorsId": 1},
-                       {"datetime": {"utc": "2026-01-01T10:00:00Z"}},
-                       {"datetime": {"utc": "2026-01-02T12:00:00Z"}}):
+        for change in (
+            {"value": -1},
+            {"value": None},
+            {"locationsId": 2},
+            {"sensorsId": 1},
+            {"datetime": {"utc": "2026-01-01T10:00:00Z"}},
+            {"datetime": {"utc": "2026-01-02T12:00:00Z"}},
+        ):
             self.fetch.side_effect = [{"results": [self.location]}, {"results": [{**self.row, **change}]}]
             result = await app.get_stations()
             self.assertFalse(result["is_live"])

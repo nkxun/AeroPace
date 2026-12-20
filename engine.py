@@ -3,11 +3,12 @@ AeroPace Deterministic Engine (Phase 1)
 Computes mode-aware inhaled PM2.5 dose, Monte Carlo uncertainty bounds (10th-90th percentile),
 and optimal leave-by departure time windows without using any LLM or paid service.
 """
+
 import math
 import random
 from datetime import datetime, timedelta
 from dataclasses import dataclass
-from typing import Dict, List, Any
+from typing import Dict, Any
 
 # The studies motivate mode differences. Speeds, ventilation and variability are assumptions.
 # - Manojkumar et al., Atmos. Pollut. Res., 2021 (Vellore 312 trips: Pedestrians/cyclists 4-8x higher dose/km)
@@ -19,7 +20,7 @@ MODE_PARAMETERS: Dict[str, Dict[str, Any]] = {
         "infiltration_factor": 0.80,
         "speed_kmh": 24,
         "sigma_fraction": 0.22,
-        "citation": "Baseline enclosed motorised cabin (0.8x ambient infiltration, Ve = 0.60 m³/hr)"
+        "citation": "Baseline enclosed motorised cabin (0.8x ambient infiltration, Ve = 0.60 m³/hr)",
     },
     "auto": {
         "label": "Auto-Rickshaw / Two-Wheeler",
@@ -27,7 +28,7 @@ MODE_PARAMETERS: Dict[str, Dict[str, Any]] = {
         "infiltration_factor": 1.50,
         "speed_kmh": 21.8,
         "sigma_fraction": 0.25,
-        "citation": "Apte et al. (2011) New Delhi study (~1.5x ambient in-vehicle PM2.5, Ve = 0.75 m³/hr)"
+        "citation": "Apte et al. (2011) New Delhi study (~1.5x ambient in-vehicle PM2.5, Ve = 0.75 m³/hr)",
     },
     "cycle": {
         "label": "Cyclist",
@@ -35,7 +36,7 @@ MODE_PARAMETERS: Dict[str, Dict[str, Any]] = {
         "infiltration_factor": 1.20,
         "speed_kmh": 16,
         "sigma_fraction": 0.28,
-        "citation": "Manojkumar et al. (2021) Vellore study (4-8x inhaled dose/km vs car due to elevated breathing rate Ve = 2.10 m³/hr & trip duration)"
+        "citation": "Manojkumar et al. (2021) Vellore study (4-8x inhaled dose/km vs car due to elevated breathing rate Ve = 2.10 m³/hr & trip duration)",
     },
     "walk": {
         "label": "Pedestrian (Walking)",
@@ -43,8 +44,8 @@ MODE_PARAMETERS: Dict[str, Dict[str, Any]] = {
         "infiltration_factor": 1.15,
         "speed_kmh": 5.5,
         "sigma_fraction": 0.26,
-        "citation": "Manojkumar et al. (2021) Vellore study (4-8x inhaled dose/km vs car due to prolonged street exposure & Ve = 1.20 m³/hr)"
-    }
+        "citation": "Manojkumar et al. (2021) Vellore study (4-8x inhaled dose/km vs car due to prolonged street exposure & Ve = 1.20 m³/hr)",
+    },
 }
 
 DRAWS = 500
@@ -94,9 +95,7 @@ class ExposureModel:
         if key not in self.factors:
             variance = math.log1p(MODE_PARAMETERS[mode]["sigma_fraction"] ** 2) / 2
             rng = random.Random("AeroPace/" + (hour.isoformat() if hour else "shared"))
-            self.factors[key] = [
-                rng.lognormvariate(-variance / 2, math.sqrt(variance)) for _ in range(DRAWS)
-            ]
+            self.factors[key] = [rng.lognormvariate(-variance / 2, math.sqrt(variance)) for _ in range(DRAWS)]
         return self.factors[key]
 
     def trip(self, departure, minutes, mode, corridor=1.0):
@@ -136,8 +135,7 @@ def mode_table(model, route, selected_mode, departure):
     distance = route["distance_km"]
     scenarios = {}
     for mode, cfg in MODE_PARAMETERS.items():
-        minutes = (route["duration_min"] if mode == selected_mode
-                   else distance * 60 / cfg["speed_kmh"])
+        minutes = route["duration_min"] if mode == selected_mode else distance * 60 / cfg["speed_kmh"]
         try:
             trip = model.trip(departure, minutes, mode, route.get("corridor_factor", 1))
         except ForecastGap:
@@ -149,15 +147,21 @@ def mode_table(model, route, selected_mode, departure):
     for mode, (minutes, trip) in scenarios.items():
         cfg = MODE_PARAMETERS[mode]
         dose = trip.summary()
-        rows.append({
-            "mode_key": mode, "label": cfg["label"], "duration_min": round(minutes, 1),
-            "ventilation_m3_hr": cfg["ventilation_m3_hr"],
-            "infiltration_factor": cfg["infiltration_factor"],
-            "mean_dose_ug": dose["mean_ug"], "p10_ug": dose["p10_ug"], "p90_ug": dose["p90_ug"],
-            "dose_per_km_ug": round(trip.mean / distance, 2),
-            "relative_to_car_per_km": f"{trip.mean / car:.1f}x" if car else None,
-            "citation": cfg["citation"],
-        })
+        rows.append(
+            {
+                "mode_key": mode,
+                "label": cfg["label"],
+                "duration_min": round(minutes, 1),
+                "ventilation_m3_hr": cfg["ventilation_m3_hr"],
+                "infiltration_factor": cfg["infiltration_factor"],
+                "mean_dose_ug": dose["mean_ug"],
+                "p10_ug": dose["p10_ug"],
+                "p90_ug": dose["p90_ug"],
+                "dose_per_km_ug": round(trip.mean / distance, 2),
+                "relative_to_car_per_km": f"{trip.mean / car:.1f}x" if car else None,
+                "citation": cfg["citation"],
+            }
+        )
     return rows
 
 
@@ -173,11 +177,16 @@ def departure_options(model, route, mode, baseline, slot_count, deadline):
         feasible = deadline is None or trip.arrival <= deadline
         dose = trip.summary()
         window = {
-            "time_label": time_label(when), "iso_time": when.isoformat(),
-            "arrival_at": trip.arrival.isoformat(), "arrival_label": arrival_label(trip.arrival),
-            "meets_deadline": feasible, "wait_minutes": offset * 60,
-            "ambient_pm25": round(trip.ambient, 1), "mean_dose_ug": dose["mean_ug"],
-            "p10_ug": dose["p10_ug"], "p90_ug": dose["p90_ug"],
+            "time_label": time_label(when),
+            "iso_time": when.isoformat(),
+            "arrival_at": trip.arrival.isoformat(),
+            "arrival_label": arrival_label(trip.arrival),
+            "meets_deadline": feasible,
+            "wait_minutes": offset * 60,
+            "ambient_pm25": round(trip.ambient, 1),
+            "mean_dose_ug": dose["mean_ug"],
+            "p10_ug": dose["p10_ug"],
+            "p90_ug": dose["p90_ug"],
         }
         windows.append(window)
         if feasible and (best is None or trip.mean < best[0].mean):
@@ -191,8 +200,9 @@ def departure_options(model, route, mode, baseline, slot_count, deadline):
     }
 
 
-def evaluate_routes_and_modes(routes, hourly_forecast, selected_mode="cycle", *,
-                              departure=None, arrive_by=None, slot_count=12):
+def evaluate_routes_and_modes(
+    routes, hourly_forecast, selected_mode="cycle", *, departure=None, arrive_by=None, slot_count=12
+):
     if selected_mode not in MODE_PARAMETERS:
         raise ValueError("Unsupported travel mode")
     model = ExposureModel(hourly_forecast)
@@ -222,26 +232,38 @@ def evaluate_routes_and_modes(routes, hourly_forecast, selected_mode="cycle", *,
         kind = "fastest" if r is primary else "alternative"
         if not multiple:
             kind = "demo" if r.get("is_simulated_geometry") else "only"
-        evaluated.append({
-            "route_id": r["route_id"], "name": r["name"], "route_type": kind,
-            "is_simulated_geometry": r.get("is_simulated_geometry", False),
-            "distance_km": round(r["distance_km"], 2),
-            "mode_duration_min": round(r["duration_min"], 1),
-            "arrival_at": trip.arrival.isoformat(), "arrival_label": arrival_label(trip.arrival),
-            "meets_deadline": arrive_by is None or trip.arrival <= arrive_by,
-            "corridor_factor": r.get("corridor_factor", 1),
-            "corridor_assumption_note": r.get("corridor_assumption_note", ""),
-            "effective_pm25": round(trip.ambient * cfg["infiltration_factor"] * r.get("corridor_factor", 1), 1),
-            "dose_ug": trip.summary(), "dose_per_km_ug": round(trip.mean / r["distance_km"], 2),
-            "beats_fastest_pct": trip.beats_pct(fastest) if r is not primary else None,
-            "geometry": r["geometry"],
-        })
+        evaluated.append(
+            {
+                "route_id": r["route_id"],
+                "name": r["name"],
+                "route_type": kind,
+                "is_simulated_geometry": r.get("is_simulated_geometry", False),
+                "distance_km": round(r["distance_km"], 2),
+                "mode_duration_min": round(r["duration_min"], 1),
+                "arrival_at": trip.arrival.isoformat(),
+                "arrival_label": arrival_label(trip.arrival),
+                "meets_deadline": arrive_by is None or trip.arrival <= arrive_by,
+                "corridor_factor": r.get("corridor_factor", 1),
+                "corridor_assumption_note": r.get("corridor_assumption_note", ""),
+                "effective_pm25": round(
+                    trip.ambient * cfg["infiltration_factor"] * r.get("corridor_factor", 1), 1
+                ),
+                "dose_ug": trip.summary(),
+                "dose_per_km_ug": round(trip.mean / r["distance_km"], 2),
+                "beats_fastest_pct": trip.beats_pct(fastest) if r is not primary else None,
+                "geometry": r["geometry"],
+            }
+        )
 
     return {
-        "selected_mode": selected_mode, "selected_mode_label": cfg["label"],
-        "selected_departure": departure.isoformat(), "departure_label": time_label(departure),
-        "routes": evaluated, "excluded_routes": len(routes) - len(covered),
-        "fastest_route_id": primary["route_id"], "lowest_dose_route_id": reference["route_id"],
+        "selected_mode": selected_mode,
+        "selected_mode_label": cfg["label"],
+        "selected_departure": departure.isoformat(),
+        "departure_label": time_label(departure),
+        "routes": evaluated,
+        "excluded_routes": len(routes) - len(covered),
+        "fastest_route_id": primary["route_id"],
+        "lowest_dose_route_id": reference["route_id"],
         "route_saving_pct": lowest.improvement_pct(fastest) if multiple else None,
         "mode_comparison": mode_table(model, primary, selected_mode, departure),
         **departure_options(model, reference, selected_mode, lowest, slot_count, arrive_by),
@@ -251,15 +273,16 @@ def evaluate_routes_and_modes(routes, hourly_forecast, selected_mode="cycle", *,
             "Travel times stay fixed across departures. Arrival estimates exclude delays.",
             f"Assumed variability for this mode: {cfg['sigma_fraction']:.0%} coefficient of variation for a single hour. Half of log variance is shared across hours.",
             "P10–P90 and win rates use 500 paired simulations. These assumptions have not been calibrated against actual trips.",
-            "Educational estimates only. No clinical health benefit is claimed."
-        ]
+            "Educational estimates only. No clinical health benefit is claimed.",
+        ],
     }
 
 
 def compare_stations(stations):
     """Descriptive comparison only. These observations are not a held-out test."""
     errors = [
-        abs(s["model_pm25"] - s["pm25"]) for s in stations
+        abs(s["model_pm25"] - s["pm25"])
+        for s in stations
         if s.get("model_pm25") is not None and s.get("observed_at")
     ]
     if not errors:

@@ -1,11 +1,47 @@
-name: validate-skills
+name: AeroPace checks
 on: [push, pull_request]
+permissions:
+  contents: read
+
 jobs:
-  validate:
+  python:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    env:
+      AEROPACE_OLLAMA: "0"
+      OPENAQ_API_KEY: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Test without optional packages
+        run: python -S -m unittest discover -s tests -t . -v
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Test both servers with coverage
+        run: |
+          python -c "import app, uvicorn; assert app.app is not None"
+          python -m coverage run -m unittest discover -s tests -t . -v
+          python -m coverage report
+
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: python -m pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
       - run: python tools/validate_skills.py
+      - run: node --check static/app.js
+      - run: node tests/route_render.js
