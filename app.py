@@ -14,12 +14,12 @@ from inspect import signature
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qsl, unquote
 
-from data_clients import IST, haversine_km, load_fallback_data, fetch_air_quality, fetch_routes, fetch_stations
+from data_clients import IST, haversine_km, load_fallback_data, fetch_air_quality, fetch_routes, fetch_stations, station_overlay
 from engine import ForecastGap, MODE_PARAMETERS, evaluate_routes_and_modes, compare_stations
 from commute_agent import TIME_FORMAT, explain, interpret, localized
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-STATIC_FILES = {"index.html", "app.js", "style.css"}
+STATIC_FILES = {"index.html", "app.js", "style.css", "leaflet.js", "leaflet.css", "leaflet-LICENSE.txt"}
 MIN_TRIP_METRES = 10
 
 
@@ -40,6 +40,12 @@ def number(field, raw, minimum, maximum=math.inf):
     return value
 
 
+def is_demo(value):
+    if value not in ("0", "1"):
+        raise InvalidInput("demo", "Use 0 or 1 for demo mode.")
+    return value == "1"
+
+
 async def compute_plan_payload(
     orig_lat: str = "26.9248",
     orig_lon: str = "80.9366",
@@ -49,6 +55,7 @@ async def compute_plan_payload(
     departure_offset_hr: str = "0",
     arrive_by: str = "",
     depart_at: str = "",
+    demo: str = "0",
 ):
     orig_lat = number("orig_lat", orig_lat, -90, 90)
     orig_lon = number("orig_lon", orig_lon, -180, 180)
@@ -83,7 +90,8 @@ async def compute_plan_payload(
     mid_lat = (orig_lat + dest_lat) / 2.0
     mid_lon = (orig_lon + dest_lon) / 2.0
 
-    aq_data = await fetch_air_quality(mid_lat, mid_lon, departure_hour_offset=departure_offset_hr)
+    preview = is_demo(demo)
+    aq_data = await fetch_air_quality(mid_lat, mid_lon, departure_hour_offset=departure_offset_hr, demo=preview)
     if exact:
         baseline = datetime.fromisoformat(aq_data["departure_at"])
         elapsed = (exact - baseline).total_seconds()
@@ -96,7 +104,7 @@ async def compute_plan_payload(
         if slot is None:
             raise InvalidInput("depart_at", "The requested time has no forecast.")
         aq_data.update(departure_at=exact.isoformat(), valid_at=slot["iso_time"], active_pm25=slot["pm25"])
-    routing_data = await fetch_routes(orig_lat, orig_lon, dest_lat, dest_lon, mode)
+    routing_data = await fetch_routes(orig_lat, orig_lon, dest_lat, dest_lon, mode, demo=preview)
 
     routes = routing_data["routes"]
     if not routes or any(
@@ -134,7 +142,8 @@ async def get_landmarks():
 
 async def chat_parser(query: str = "", execute: str = "0", mode: str = "",
                       orig_lat: str = "", orig_lon: str = "", dest_lat: str = "", dest_lon: str = "",
-                      departure_offset_hr: str = "0", depart_at: str = "", arrive_by: str = ""):
+                      departure_offset_hr: str = "0", depart_at: str = "", arrive_by: str = "",
+                      demo: str = "0"):
     if not query.strip() or len(query) > 500:
         raise InvalidInput("query", "Enter a commute request of 1 to 500 characters.")
     if execute not in ("0", "1"):
@@ -145,7 +154,7 @@ async def chat_parser(query: str = "", execute: str = "0", mode: str = "",
 
     lang = result["language"]
     if result["skill"] == "read-station-data":
-        stations = await get_stations()
+        stations = await get_stations(demo=demo)
         result["station_data"] = stations
         result["explanation"] = stations["source_label"] + ". " + localized(lang, (
             "Select a marker for the source and reading time.",
@@ -169,7 +178,7 @@ async def chat_parser(query: str = "", execute: str = "0", mode: str = "",
     elif result["depart_at"]:
         departure_offset_hr, depart_at = "0", result["depart_at"]
     plan = await compute_plan_payload(orig_lat, orig_lon, dest_lat, dest_lon, mode,
-                                      departure_offset_hr, result["arrive_by"] or arrive_by, depart_at)
+                                      departure_offset_hr, result["arrive_by"] or arrive_by, depart_at, demo)
     result["plan"] = plan
     result["explanation"] = explain(plan, lang, result["skill"])
     if origin and destination:
@@ -178,10 +187,10 @@ async def chat_parser(query: str = "", execute: str = "0", mode: str = "",
     return result
 
 
-async def get_stations(model_pm25: str = "0"):
+async def get_stations(model_pm25: str = "0", demo: str = "0"):
     # Legacy clients send a route value. Never use it to score observations.
     number("model_pm25", model_pm25, 0, 1e9)
-    data = await fetch_stations()
+    data = station_overlay("demo mode") if is_demo(demo) else await fetch_stations()
     data["comparison"] = compare_stations(data["stations"]) if data["is_live"] else None
     return data
 

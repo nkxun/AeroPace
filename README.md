@@ -102,7 +102,13 @@ At 23:45 IST, a one-hour trip spends 15 minutes in one forecast hour and 45 minu
 | Stations | The optional OpenAQ v3 overlay displays observations separately from forecasts. Markers labelled D are demo examples. No held-out evaluation has been completed. |
 | Time | Forecast slots use India Standard Time (UTC+05:30). Retrieval time records when AeroPace fetched the data, not when CAMS generated the forecast. |
 
-**Network and privacy**  The server runs locally. Planning sends coordinates to the public FOSSGIS OSRM server, which logs requests, and the trip midpoint to Open-Meteo. The browser requests Leaflet from unpkg and map tiles from OpenStreetMap. The backend has fallback data, but a fresh browser session still needs internet access for the map library.
+**Network and privacy**  The server runs locally. Planning sends coordinates to the public FOSSGIS OSRM server, which logs requests, and the trip midpoint to Open-Meteo. The browser requests map tiles from OpenStreetMap. [Leaflet 1.9.4](static/leaflet-LICENSE.txt) is served locally.
+
+### Offline demonstration
+
+Open [demo mode](http://127.0.0.1:8000/?demo=1) with the server running to skip external provider calls and map tiles from the first page load. The switch also changes modes during a session. Demo mode uses example PM2.5 data and a distance estimate, without street directions. Chat still works with local Ollama or keyword rules. A missing map library leaves the form, results and station list usable.
+
+Use **Edit coordinates** for manual pins and **Exact time & arrival deadline** for scheduling. On phones, expand **Hourly comparison** for every departure. The station list includes the text shown on map markers. Both server implementations accept `demo=1` on the plan, chat and stations endpoints.
 
 ## How to read a route comparison
 
@@ -124,7 +130,7 @@ The optional mean absolute difference compares observations with CAMS ambient co
 
 - If `python` is unavailable on Windows, try `py -3 --version` and use `py -3` in place of `python` for the commands above.
 - If the port is busy, stop the previous server or run Uvicorn with `--port 8001` and open the matching URL.
-- If the map or controls stay empty, check connectivity to unpkg and open [the landmarks endpoint](http://127.0.0.1:8000/api/landmarks) to verify the server is responding.
+- If the map or controls stay empty, open [the landmarks endpoint](http://127.0.0.1:8000/api/landmarks) to verify the server is responding.
 - If a fallback badge appears, the provider request failed or returned unusable data. The app does not read a WAQI token or require a `.env` file.
 
 ## Repository guide
@@ -140,7 +146,7 @@ The optional mean absolute difference compares observations with CAMS ambient co
 | [skills/](skills/) | Skill descriptions used for local classification and workflow documentation |
 | [tools/validate_skills.py](tools/validate_skills.py) | Skill metadata checks run by GitHub Actions |
 
-Run `python tools/validate_skills.py` on Windows or `python3 tools/validate_skills.py` on macOS/Linux. This checks skill files only. Run the offline HTTP tests with `python -m unittest discover -v` (or `python3` on macOS/Linux). They exercise the built-in server and also FastAPI when the optional requirements are installed.
+Run `python tools/validate_skills.py` on Windows or `python3 tools/validate_skills.py` on macOS/Linux. This checks skill files only. Run `node tests/route_render.js` for frontend checks. Run the offline HTTP tests with `python -m unittest discover -v` (or `python3` on macOS/Linux). They exercise the built-in server and also FastAPI when the optional requirements are installed.
 
 ## Request validation
 

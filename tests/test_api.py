@@ -143,7 +143,19 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.request("/api/chat?query=walk")["parsed_mode"], "walk")
         self.assertFalse(self.request("/api/stations?model_pm25=25")["is_live"])
 
+    def test_demo_bypasses_external_data(self):
+        plan = self.request("/api/plan?demo=1")
+        self.assertFalse(plan["air_quality"]["is_live"])
+        self.assertFalse(plan["routing_meta"]["is_live_routing"])
+        self.assertFalse(self.request("/api/stations?demo=1")["is_live"])
+        chat = self.request("/api/chat?execute=1&query=walk+from+FOET+to+Charbagh&demo=1")
+        self.assertFalse(chat["plan"]["air_quality"]["is_live"])
+        self.request("/api/plan?demo=bad", 422)
+        self.provider.assert_not_called()
+
     def test_static_files(self):
+        for name in ("leaflet.js", "leaflet.css", "leaflet-LICENSE.txt"):
+            self.assertTrue(self.request("/static/" + name))
         for path in ("/", "/index.html", "/static/index.html", "/static/app.js", "/static/style.css"):
             self.assertTrue(self.request(path))
         for name in ("other.txt", "nested/app.js", "missing.css"):

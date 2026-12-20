@@ -79,30 +79,33 @@ def hour_key(dt):
     return dt.astimezone(IST).strftime("%Y-%m-%dT%H:00")
 
 
-async def fetch_air_quality(lat: float, lon: float, departure_hour_offset: int = 0):
+async def fetch_air_quality(lat: float, lon: float, departure_hour_offset: int = 0, *, demo=False):
     now = datetime.now(IST).replace(microsecond=0)
     start = now.replace(minute=0, second=0)
     slots = [start + timedelta(hours=i) for i in range(12)]
-    try:
-        hourly = await model_hours(lat, lon)
-        values = [concentration(hourly[hour_key(dt)]) for dt in slots]
-        # Keep contiguous later hours for journeys extending beyond the last departure.
-        for i in range(12, 24):
-            dt = start + timedelta(hours=i)
-            try:
-                value = concentration(hourly[hour_key(dt)])
-            except SOURCE_ERRORS:
-                break
-            values.append(value)
-            slots.append(dt)
-        label = "CAMS global forecast via Open-Meteo"
-        live = True
-    except SOURCE_ERRORS:
+    live = not demo
+    if live:
+        try:
+            hourly = await model_hours(lat, lon)
+            values = [concentration(hourly[hour_key(dt)]) for dt in slots]
+            # Keep contiguous later hours for journeys extending beyond the last departure.
+            for i in range(12, 24):
+                dt = start + timedelta(hours=i)
+                try:
+                    value = concentration(hourly[hour_key(dt)])
+                except SOURCE_ERRORS:
+                    break
+                values.append(value)
+                slots.append(dt)
+            label = "CAMS global forecast via Open-Meteo"
+        except SOURCE_ERRORS:
+            live = False
+    if not live:
         # Never fill an incomplete forecast with invented live values.
         profile = load_fallback_data()["hourly_pm25_profile"]
         slots = [start + timedelta(hours=i) for i in range(24)]
         values = [profile[dt.hour] for dt in slots]
-        label = "DEMO: Lucknow example profile (forecast unavailable or incomplete)"
+        label = "DEMO: Lucknow example profile" if demo else "DEMO: forecast unavailable or incomplete"
         live = False
 
     forecast = [
@@ -194,7 +197,7 @@ def parse_routes(raw_routes, origin, destination, mode):
     return routes
 
 
-async def fetch_routes(lat1, lon1, lat2, lon2, mode):
+async def fetch_routes(lat1, lon1, lat2, lon2, mode, *, demo=False):
     network, profile = ROUTE_PROFILES[mode]
     url = (
         f"{ROUTER}routed-{network}/route/v1/{profile}/"
@@ -202,7 +205,7 @@ async def fetch_routes(lat1, lon1, lat2, lon2, mode):
         "?alternatives=true&overview=full&geometries=geojson&radiuses=150;150"
     )
     try:
-        data = await asyncio.to_thread(_sync_get_json, url, 4.5)
+        data = None if demo else await asyncio.to_thread(_sync_get_json, url, 4.5)
     except HTTPError as error:
         if error.code == 400:
             return {"routes": []}
@@ -216,7 +219,7 @@ async def fetch_routes(lat1, lon1, lat2, lon2, mode):
         distance = haversine_km(lat1, lon1, lat2, lon2) * 1.28
         return {
             "is_live_routing": False,
-            "routing_source": "DEMO: routing unavailable. Distance estimate only.",
+            "routing_source": "DEMO: distance estimate only" if demo else "DEMO: routing unavailable",
             "routes": [{
                 "route_id": "demo", "name": "Illustrative trip",
                 "distance_km": distance,

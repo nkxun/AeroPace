@@ -1,163 +1,105 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AeroPace — Lucknow Commute Exposure & Departure Planner (Phase 1 MVP)</title>
-  <link
-    rel="stylesheet"
-    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
-    crossorigin=""
-  />
-  <link rel="stylesheet" href="/static/style.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AeroPace · Lucknow commute planner</title>
+  <link rel="stylesheet" href="/static/leaflet.css">
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/leaflet.js"></script>
+  <script defer src="/static/app.js"></script>
 </head>
 <body>
-  <header class="top-bar">
-    <div class="brand">
-      <h1>AeroPace <span class="badge-phase">Phase 1: Deterministic Engine</span></h1>
-      <p>Route × Departure Time × Travel Mode Inhaled PM<sub>2.5</sub> Planner — Lucknow</p>
+<a class="skip" href="#results">Skip to departure options</a>
+<header><div class="shell toolbar">
+  <h1 aria-label="AeroPace"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M3 28 16 6q3-5 6 0l14 25H22l-4-7M4 34l11-18 4 7h-9"/></svg>Aero<span>Pace</span></h1>
+  <span class="city">Lucknow · IST</span>
+  <div class="sources"><span id="aq-status-pill" class="pill">Air quality…</span><span id="route-status-pill" class="pill">Routing…</span></div>
+  <label class="switch"><input id="demo" type="checkbox" role="switch">Demo mode</label>
+</div></header>
+<main class="shell grid">
+  <section class="panel controls">
+    <h2>Plan your trip</h2>
+    <p id="landmark-error" role="status" hidden></p>
+    <div class="locations">
+      <label for="origin-select"><i class="pin"></i>From</label>
+      <select id="origin-select"><option>FOET, Lucknow</option></select>
+      <button id="swap" aria-label="Swap origin and destination" title="Swap locations">⇅</button>
+      <label for="dest-select"><i class="pin end"></i>To</label>
+      <select id="dest-select"><option>Hazratganj</option></select>
     </div>
-    <div class="status-pills">
-      <span id="aq-status-pill" class="pill pill-neutral">AQ Feed: Checking...</span>
-      <span id="route-status-pill" class="pill pill-neutral">Routing: Checking...</span>
+    <details id="coords">
+      <summary>Edit coordinates</summary>
+      <div class="pair">
+        <label>Origin latitude<input id="orig-lat" type="number" step="any" min="-90" max="90" value="26.9248"></label>
+        <label>Origin longitude<input id="orig-lon" type="number" step="any" min="-180" max="180" value="80.9366"></label>
+        <label>End latitude<input id="dest-lat" type="number" step="any" min="-90" max="90" value="26.8467"></label>
+        <label>End longitude<input id="dest-lon" type="number" step="any" min="-180" max="180" value="80.9462"></label>
+      </div>
+    </details>
+    <fieldset><legend>Travel mode</legend>
+      <div class="modes">
+        <label><input type="radio" name="mode" value="cycle" checked><svg viewBox="0 0 24 24"><circle cx="5" cy="17" r="4"/><circle cx="19" cy="17" r="4"/><path d="M5 17l4-8h7l-5 8H5m6 0L8 6H5m14 11L15 5h-3"/></svg>Cycle</label>
+        <label><input type="radio" name="mode" value="walk"><svg viewBox="0 0 24 24"><circle cx="14" cy="4" r="2"/><path d="m5 12 2-4 5-1 4 5h4m-8-5-2 7 5 3 1 5m-6-8-2 5-4 3"/></svg>Walk</label>
+        <label title="Auto-rickshaw or two-wheeler"><input type="radio" name="mode" value="auto"><svg viewBox="0 0 24 24"><path d="M2 17V9l3-4h10l3 8h3l1 4h-2M5 9h12m-7-4v12m-2 0h8"/><circle cx="5.5" cy="17" r="2.5"/><circle cx="18" cy="17" r="2.5"/></svg>Auto</label>
+        <label><input type="radio" name="mode" value="car"><svg viewBox="0 0 24 24"><path d="m3 11 3-6h12l3 6v8H3zm0 0h18M6 15h2m8 0h2M5 19v2m14-2v2"/></svg>Car</label>
+      </div>
+    </fieldset>
+    <div><label class="between" for="offset-slider">Earliest departure <strong id="offset-label">Leave now</strong></label>
+      <input type="range" id="offset-slider" min="0" max="11" value="0">
+      <div class="between muted"><span>Now</span><span>+11 hr</span></div>
     </div>
-  </header>
-
-  <main class="layout">
-    <!-- Left Sidebar Controls -->
-    <section class="panel controls-panel">
-      
-      <div class="chat-box">
-        <h3>Ask in English, Hindi or Hinglish</h3>
-        <p class="sub-note">e.g. "Hazratganj se FOET cycle se jaana hai"</p>
-        <div class="chat-input-group">
-          <input type="text" id="chat-input" maxlength="500" aria-label="Commute request" placeholder="Type your commute plan..." />
-          <button id="chat-btn">Ask</button>
-        </div>
-        <div id="chat-response" role="status" class="chat-response hidden"></div>
-      </div>
-
-      <h2>1. Commute Parameters</h2>
-
-      <div class="form-group">
-        <label for="origin-select">Origin (Lucknow Preset or Map Click)</label>
-        <select id="origin-select"></select>
-        <div class="coord-row">
-          <input type="number" id="orig-lat" step="0.0001" value="26.9248" />
-          <input type="number" id="orig-lon" step="0.0001" value="80.9366" />
-        </div>
-      </div>
-
-      <div class="form-group">
-        <label for="dest-select">Destination (Lucknow Preset or Map Click)</label>
-        <select id="dest-select"></select>
-        <div class="coord-row">
-          <input type="number" id="dest-lat" step="0.0001" value="26.8467" />
-          <input type="number" id="dest-lon" step="0.0001" value="80.9462" />
-        </div>
-      </div>
-
-      <div class="form-group">
-        <label for="mode-select">Travel Mode (Breathing Rate & Cabin Factor)</label>
-        <select id="mode-select">
-          <option value="cycle" selected>Cyclist (Ve = 2.10 m³/hr, 1.20x ambient)</option>
-          <option value="walk">Pedestrian / Walking (Ve = 1.20 m³/hr, 1.15x ambient)</option>
-          <option value="auto">Auto-Rickshaw / 2-Wheeler (Ve = 0.75 m³/hr, 1.50x ambient)</option>
-          <option value="car">Car — Windows Up (Ve = 0.60 m³/hr, 0.80x ambient)</option>
-        </select>
-      </div>
-
-      <div class="form-group">
-        <label for="offset-slider">
-          Earliest departure: <strong id="offset-label">Leave Now (+0 hr)</strong>
-        </label>
-        <input type="range" id="offset-slider" min="0" max="11" value="0" />
-      </div>
-
-      <div class="form-group">
-        <label for="depart-at">Exact earliest departure (optional, IST)</label>
-        <input id="depart-at" type="datetime-local" />
-      </div>
-
-      <div class="form-group">
-        <label for="arrive-by">Arrive by (optional, India Standard Time)</label>
-        <input id="arrive-by" type="datetime-local" />
-      </div>
-
-      <div class="click-mode-bar">
-        <span>Map Click sets:</span>
-        <label><input type="radio" name="click-target" value="origin" /> Origin</label>
-        <label><input type="radio" name="click-target" value="dest" checked /> Destination</label>
-      </div>
-
-      <button id="plan-btn" class="primary-btn">Compare departures</button>
-      <p id="plan-error" role="alert" hidden></p>
-
-      <div class="honest-box">
-        <h3>Guardrail & Honest Uncertainty Notice</h3>
-        <p>
-          All numbers are computed by the <strong>deterministic math engine</strong> (0% LLM math).
-          All routes use the same regional or demo PM<sub>2.5</sub> concentration.
-          Differences in estimated dose reflect time spent travelling.
-        </p>
-      </div>
-    </section>
-
-    <!-- Center Map & Route Cards -->
-    <section class="panel map-panel">
-      <div id="map"></div>
-      <div class="map-legend" id="route-legend" aria-live="polite"></div>
-      <a href="https://www.openstreetmap.org/fixthemap" style="color: #38bdf8">Fix the map on OpenStreetMap</a>
-
-      <div class="validation-panel">
-        <h3>Lucknow PM2.5 stations</h3>
-        <div class="val-flex">
-          <button id="toggle-stations-btn" class="secondary-btn">Show stations</button>
-          <span id="val-status-text" class="sub-note">Recent observations when available. Demo readings are labelled.</span>
-        </div>
-      </div>
-
-      <div id="route-cards" class="route-cards-grid"></div>
-    </section>
-
-    <!-- Right Results Panel: Leave-By Window, Mode Table & Assumptions -->
-    <section class="panel results-panel">
-      <h2>2. Departure options (IST)</h2>
-      <div id="leave-by-banner" class="highlight-banner">Calculating optimal window...</div>
-      <div id="timeline-bars" class="timeline-list"></div>
-
-      <h2>3. Mode-Aware Dose Comparison</h2>
-      <p class="sub-note" id="mode-note"></p>
-      <div class="table-wrap">
-        <table id="mode-table">
-          <thead>
-            <tr>
-              <th>Mode</th>
-              <th>Time</th>
-              <th>Mean Dose (P10–P90)</th>
-              <th>Dose/km vs Car</th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </div>
-
-      <h2>4. Transparent Assumptions & Citations</h2>
-      <ul id="assumptions-list" class="assumptions-list"></ul>
-    </section>
-  </main>
-
-  <footer class="footer">
-    <span>AeroPace — Created by Nishant (<a href="https://github.com/nkxun" style="color: inherit">@nkxun</a>)</span>
-    <span id="attribution-text">Map data © OpenStreetMap contributors | CAMS via Open-Meteo | Station data via OpenAQ when available</span>
-  </footer>
-
-  <script
-    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
-    crossorigin=""
-  ></script>
-  <script src="/static/app.js"></script>
+    <details id="times"><summary>Exact time &amp; arrival deadline</summary>
+      <label>Depart from (IST)<input id="depart-at" type="datetime-local"></label>
+      <label>Arrive by (IST)<input id="arrive-by" type="datetime-local"></label>
+    </details>
+    <button id="plan-btn" class="primary">Compare departures</button>
+    <p id="plan-error" role="alert" hidden></p>
+    <div class="chat">
+      <h3><span aria-hidden="true">✦</span> Ask AeroPace</h3>
+      <p>English, Hindi or Hinglish</p>
+      <div class="input-row"><input id="chat-input" maxlength="500" aria-label="Commute request" placeholder="FOET se Charbagh cycle se"><button id="chat-btn">Ask</button></div>
+      <p id="chat-response" role="status" class="hidden"></p>
+    </div>
+  </section>
+  <section class="journey">
+    <div class="panel map-panel">
+      <div class="between"><h2>Route map</h2><button id="toggle-stations-btn" aria-pressed="false">Show stations</button></div>
+      <p id="map-notice" role="status" hidden></p>
+      <div id="map" aria-label="Commute map of Lucknow" role="region"></div>
+      <fieldset id="pin-tools"><legend>Place pin</legend>
+        <label><input type="radio" name="click-target" value="origin"> From</label>
+        <label><input type="radio" name="click-target" value="dest" checked> To</label>
+        <button id="recenter">Fit trip</button>
+      </fieldset>
+      <p id="val-status-text" role="status"></p>
+      <div id="station-list"></div>
+    </div>
+    <div id="route-legend" class="muted" aria-live="polite"></div>
+    <div id="route-cards"></div>
+  </section>
+  <section class="panel results" id="results" tabindex="-1">
+    <h2>Departure guide</h2>
+    <div id="leave-by-banner" role="status">Calculating your trip…</div>
+    <details id="hourly" open><summary>Hourly comparison (IST)</summary>
+    <div class="chart-line muted"><span>Leave</span><span>Arrive</span><span>Estimated dose</span><span>µg</span></div>
+    <div id="timeline-bars" role="list"></div>
+    <p id="timeline-note"></p>
+    </details>
+  </section>
+  <section class="panel comparison">
+    <h2>Compare travel modes</h2><p id="mode-note"></p>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Mode comparison">
+      <table id="mode-table"><thead><tr><th>Mode</th><th>Time</th><th>Dose (µg)</th><th>P10–P90</th><th>µg/km</th><th>vs car</th></tr></thead><tbody></tbody></table>
+    </div>
+  </section>
+  <section class="panel notes">
+    <h2>About the estimates</h2>
+    <p>PM2.5 dose estimates how much fine particulate matter you inhale. All routes share the same regional air forecast. Travel time drives the difference.</p>
+    <p id="source-info"></p>
+    <details><summary>Model assumptions &amp; uncertainty</summary><ul id="assumptions-list"></ul></details>
+  </section>
+</main>
+<footer class="shell">Created by <a href="https://github.com/nkxun">Nishant</a> · <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> · <a href="https://www.openstreetmap.org/fixthemap">Fix the map</a> · FOSSGIS OSRM · CAMS via Open-Meteo · OpenAQ · <a href="/static/leaflet-LICENSE.txt">Leaflet</a></footer>
 </body>
 </html>
