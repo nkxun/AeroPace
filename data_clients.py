@@ -4,17 +4,17 @@ import json
 import math
 import os
 import unicodedata
-import urllib.request
-import threading
-import time
 from urllib.error import HTTPError
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
 from pathlib import Path
-from typing import Dict, Any, List
+from typing import Dict, Any
+
+from provider_runtime import ProviderCache, ROUTER, get_json as _sync_get_json
 
 FALLBACK_PATH = Path(__file__).parent / "fallback_lucknow.json"
-USER_AGENT = "AeroPace/1.0 (https://github.com/nkxun/AeroPace)"
+FORECAST_CACHE = ProviderCache("forecast", ttl=600, capacity=128)
+ROUTE_CACHE = ProviderCache("router", ttl=1800, capacity=64)
 
 
 def load_fallback_data() -> Dict[str, Any]:
@@ -30,20 +30,6 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
     a = min(1.0, max(0.0, a))  # Roundoff near antipodal points
     return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-
-
-def _sync_get_json(url: str, timeout: float = 4.0, *, api_key=None) -> Dict[str, Any]:
-    if url.startswith(ROUTER):
-        # FOSSGIS asks clients to issue at most one request per second.
-        with _route_lock:
-            global _next_route_request
-            time.sleep(max(0, _next_route_request - time.monotonic()))
-            _next_route_request = time.monotonic() + 1.05
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    if api_key:
-        req.add_unredirected_header("X-API-Key", api_key)
-    with urllib.request.urlopen(req, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8"))
 
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -62,13 +48,13 @@ def concentration(value):
     return float(value)
 
 
-async def model_hours(lat, lon, past_days=0):
+def model_hours(lat, lon, past_days=0):
     url = (
         "https://air-quality-api.open-meteo.com/v1/air-quality"
         f"?latitude={lat:.4f}&longitude={lon:.4f}&hourly=pm2_5"
         f"&timezone=Asia%2FKolkata&forecast_days=2&past_days={past_days}"
     )
-    data = await asyncio.to_thread(_sync_get_json, url)
+    data = _sync_get_json(url)
     if data["utc_offset_seconds"] != 19800 or not mass_unit(data["hourly_units"]["pm2_5"]):
         raise ValueError("Unexpected model timezone or unit")
     hourly = data["hourly"]
@@ -79,47 +65,55 @@ def hour_key(dt):
     return dt.astimezone(IST).strftime("%Y-%m-%dT%H:00")
 
 
+def _forecast_snapshot(lat, lon, start):
+    """Require 12 valid hours. Keep contiguous extra hours for trips ending later."""
+    hourly = model_hours(lat, lon)
+    values = []
+    for i in range(24):
+        try:
+            values.append(concentration(hourly[hour_key(start + timedelta(hours=i))]))
+        except SOURCE_ERRORS:
+            if i < 12:
+                raise
+            break
+    return tuple(values), datetime.now(IST)
+
+
 async def fetch_air_quality(lat: float, lon: float, departure_hour_offset: int = 0, *, demo=False):
     now = datetime.now(IST).replace(microsecond=0)
     start = now.replace(minute=0, second=0)
-    slots = [start + timedelta(hours=i) for i in range(12)]
-    live = not demo
-    if live:
+    snapshot = None
+    if not demo:
+        # Match the coordinate precision sent to Open-Meteo. Never cache trip selections.
+        key = (f"{lat:.4f}", f"{lon:.4f}", start)
         try:
-            hourly = await model_hours(lat, lon)
-            values = [concentration(hourly[hour_key(dt)]) for dt in slots]
-            # Keep contiguous later hours for journeys extending beyond the last departure.
-            for i in range(12, 24):
-                dt = start + timedelta(hours=i)
-                try:
-                    value = concentration(hourly[hour_key(dt)])
-                except SOURCE_ERRORS:
-                    break
-                values.append(value)
-                slots.append(dt)
-            label = "CAMS global forecast via Open-Meteo"
+            snapshot = await asyncio.to_thread(
+                FORECAST_CACHE.get, key, lambda: _forecast_snapshot(lat, lon, start)
+            )
         except SOURCE_ERRORS:
-            live = False
-    if not live:
-        # Never fill an incomplete forecast with invented live values.
+            pass
+    if snapshot is not None:
+        values, retrieved = snapshot
+        label = "CAMS global forecast via Open-Meteo"
+    else:
         profile = load_fallback_data()["hourly_pm25_profile"]
-        slots = [start + timedelta(hours=i) for i in range(24)]
-        values = [profile[dt.hour] for dt in slots]
+        values = [profile[(start.hour + i) % 24] for i in range(24)]
+        retrieved = now
         label = "DEMO: Lucknow example profile" if demo else "DEMO: forecast unavailable or incomplete"
-        live = False
 
-    forecast = [
-        {"iso_time": dt.isoformat(timespec="minutes"), "time_label": dt.strftime("%H:00 IST"),
-         "pm25": value}
-        for dt, value in zip(slots, values)
-    ]
+    live = snapshot is not None
+    forecast = []
+    for i, value in enumerate(values):
+        dt = start + timedelta(hours=i)
+        forecast.append({"iso_time": dt.isoformat(timespec="minutes"),
+                         "time_label": dt.strftime("%H:00 IST"), "pm25": value})
     selected = forecast[departure_hour_offset]
     return {
         "is_live": live,
         "source_label": label,
         "attribution": "CAMS via Open-Meteo" if live else "AeroPace demo",
         "unit": UNIT,
-        "retrieved_at": datetime.now(IST).isoformat(timespec="seconds"),
+        "retrieved_at": retrieved.isoformat(timespec="seconds"),
         "valid_at": selected["iso_time"],
         "departure_at": (now + timedelta(hours=departure_hour_offset)).isoformat(),
         "active_pm25": selected["pm25"],
@@ -127,9 +121,6 @@ async def fetch_air_quality(lat: float, lon: float, departure_hour_offset: int =
     }
 
 
-ROUTER = "https://routing.openstreetmap.de/"
-_route_lock = threading.Lock()
-_next_route_request = 0.0
 ROUTE_PROFILES = {
     "car": ("car", "driving"),
     "auto": ("car", "driving"),
@@ -158,7 +149,7 @@ def route_samples(points):
     return samples
 
 
-def parse_routes(raw_routes, origin, destination, mode):
+def parse_routes(raw_routes, origin, destination):
     routes = []
     samples = []
     for raw in raw_routes:
@@ -186,7 +177,7 @@ def parse_routes(raw_routes, origin, destination, mode):
             "route_id": "route_" + letter.lower(),
             "name": "Route " + letter,
             "distance_km": distance,
-            "duration_min": duration * (1.1 if mode == "auto" else 1),
+            "duration_min": duration,
             "geometry": coords,
             "is_simulated_geometry": False,
             "corridor_factor": 1.0,
@@ -194,6 +185,20 @@ def parse_routes(raw_routes, origin, destination, mode):
         })
         if len(routes) == 2:
             break
+    return routes
+
+
+class NoRoute(ValueError):
+    """The provider returned no usable street path."""
+
+
+def _street_routes(url, origin, destination):
+    data = _sync_get_json(url, 4.5)
+    if not isinstance(data, dict) or data.get("code") != "Ok" or not isinstance(data.get("routes"), list):
+        raise NoRoute()
+    routes = parse_routes(data["routes"], origin, destination)
+    if not routes:
+        raise NoRoute()
     return routes
 
 
@@ -205,7 +210,11 @@ async def fetch_routes(lat1, lon1, lat2, lon2, mode, *, demo=False):
         "?alternatives=true&overview=full&geometries=geojson&radiuses=150;150"
     )
     try:
-        data = None if demo else await asyncio.to_thread(_sync_get_json, url, 4.5)
+        data = None if demo else await asyncio.to_thread(
+            ROUTE_CACHE.get, url, lambda: _street_routes(url, (lat1, lon1), (lat2, lon2))
+        )
+    except NoRoute:
+        return {"routes": []}
     except HTTPError as error:
         if error.code == 400:
             return {"routes": []}
@@ -230,9 +239,12 @@ async def fetch_routes(lat1, lon1, lat2, lon2, mode, *, demo=False):
             }],
         }
 
-    if not isinstance(data, dict) or data.get("code") != "Ok" or not isinstance(data.get("routes"), list):
-        return {"routes": []}
-    routes = parse_routes(data["routes"], (lat1, lon1), (lat2, lon2), mode)
+    # Auto and car share geometry. Apply the approximation only to a fresh copy.
+    routes = [
+        dict(r, duration_min=r["duration_min"] * (1.1 if mode == "auto" else 1),
+             geometry=[point.copy() for point in r["geometry"]])
+        for r in data
+    ]
     label = "driving approximation (+10% time)" if mode == "auto" else profile
     return {
         "is_live_routing": True,
@@ -311,7 +323,7 @@ async def read_station(location, key, now):
         return None
 
     try:
-        hourly = await model_hours(lat, lon, past_days=1)
+        hourly = await asyncio.to_thread(model_hours, lat, lon, past_days=1)
         station["model_pm25"] = concentration(hourly[hour_key(observed)])
         station["model_hour"] = hour_key(observed) + "+05:30"
     except SOURCE_ERRORS:

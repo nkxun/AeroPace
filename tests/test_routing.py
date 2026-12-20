@@ -2,6 +2,7 @@
 import unittest
 from unittest.mock import patch
 
+from provider_runtime import ProviderCache
 from app import InvalidInput, compute_plan_payload
 from data_clients import fetch_routes
 from engine import evaluate_routes_and_modes
@@ -18,6 +19,7 @@ def route(midpoint=None, duration=600):
 
 class RoutingTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        self.enterContext(patch("data_clients.ROUTE_CACHE", ProviderCache("router", 1800, 64)))
         self.fetch = self.enterContext(patch("data_clients._sync_get_json"))
 
     async def request(self, *routes, mode="cycle"):

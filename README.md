@@ -116,6 +116,21 @@ AeroPace requests paths for the selected mode only. It accepts street endpoints 
 
 The mode table uses the fastest path's distance. Other modes and offline estimates assume 5.5 km/h walking, 16 cycling, 21.8 for auto and 24 by car. Select each mode to request its own path. The public router is for light use. Run one server process to respect its one-request-per-second limit. [Fix the map](https://www.openstreetmap.org/fixthemap) if roads are missing.
 
+## Planner performance and privacy
+
+Both servers can handle overlapping requests. The planner requests the forecast and route concurrently. Identical requests in progress share one provider call. Changing departure time recalculates the trip using the available hourly data.
+
+Each server process holds two bounded caches in memory. A restart clears both.
+
+| Data | Reuse conditions | Maximum age | Entries |
+| --- | --- | --- | --- |
+| Validated forecast | Same midpoint at provider precision and same IST clock hour | 10 minutes | 128 |
+| Street paths | Same ordered endpoints at provider precision and same routing profile | 30 minutes | 64 |
+
+Car and auto share driving paths. The planner applies the auto time adjustment separately for each trip. Forecasts keep their original retrieval time. Demo data, failed requests and station observations stay out of these caches. Public forecast and routing requests can retry once after HTTP 502, 503 or 504 if time remains and the provider gives no `Retry-After` header.
+
+To check reuse, set `AEROPACE_LOG_TIMINGS=1` before starting the server. Plan a live trip and change only the departure offset. Look for `miss` then `hit` for each successful provider and compare the plan's `elapsed_ms`. Timing logs omit URLs, coordinates, chat text and keys. Use `--no-access-log` with Uvicorn to keep query strings out of its separate access log.
+
 ## Optional station observations
 
 To use real observations, obtain an [OpenAQ API key](https://docs.openaq.org/using-the-api/api-key). Save `OPENAQ_API_KEY=your_key_here` in a local `.env` file beside `app.py`. Git ignores this file. Only the server reads it. A process environment variable overrides this file, and an empty value disables station requests.
@@ -139,6 +154,7 @@ The optional mean absolute difference compares observations with CAMS ambient co
 | --- | --- |
 | [app.py](app.py) | Built-in HTTP server and optional FastAPI routes for landmarks, planning, chat and stations |
 | [data_clients.py](data_clients.py) | Provider requests and fallback selection |
+| [provider_runtime.py](provider_runtime.py) | In-memory caches, request spacing, retries and timing logs |
 | [engine.py](engine.py) | Dose estimates, mode comparison and departure scoring |
 | [commute_agent.py](commute_agent.py) | Local skill selection, language rules and explanations |
 | [fallback_lucknow.json](fallback_lucknow.json) | Six landmarks, hourly example profile and four demonstration stations |

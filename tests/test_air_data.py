@@ -30,6 +30,7 @@ def forecast():
 
 class AirDataTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        self.enterContext(patch.object(dc, "FORECAST_CACHE", dc.ProviderCache("forecast", 600, 128)))
         self.enterContext(patch("data_clients.datetime", Clock))
         self.enterContext(patch.dict(os.environ, OPENAQ_API_KEY="test-key"))
         self.fetch = self.enterContext(patch("data_clients._sync_get_json"))

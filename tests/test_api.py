@@ -1,4 +1,6 @@
 """Offline HTTP contract tests shared by both server implementations."""
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import json
 import os
@@ -21,7 +23,7 @@ class QuietHandler(app.AeroPaceStdLibHandler):
 class ServerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        http = app.HTTPServer(("127.0.0.1", 0), QuietHandler)
+        http = app.ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
         cls.addClassCleanup(http.server_close)
         thread = threading.Thread(target=http.serve_forever, daemon=True)
         thread.start()
@@ -69,6 +71,19 @@ class ServerTests(unittest.TestCase):
         if bodies:
             self.assertEqual(bodies[0], bodies[-1])
             return bodies[0]
+
+    def test_servers_handle_overlapping_plans(self):
+        barrier = threading.Barrier(2, timeout=3)
+        fetch = app.fetch_air_quality
+
+        async def wait_for_peer(*args, **kwargs):
+            await asyncio.to_thread(barrier.wait)
+            return await fetch(*args, **kwargs)
+
+        with patch.object(app, "fetch_air_quality", wait_for_peer), ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(self.request, ["/api/plan?demo=1"] * 2))
+        self.assertEqual(results[0], results[1])
+        self.provider.assert_not_called()
 
     def test_invalid_plan_rejected_before_provider_calls(self):
         for key, values in {

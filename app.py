@@ -8,14 +8,17 @@ import asyncio
 import json
 import math
 import mimetypes
+import logging
+import time
 from datetime import datetime
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from inspect import signature
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qsl, unquote
 
 from data_clients import IST, haversine_km, load_fallback_data, fetch_air_quality, fetch_routes, fetch_stations, station_overlay
 from engine import ForecastGap, MODE_PARAMETERS, evaluate_routes_and_modes, compare_stations
+from provider_runtime import event
 from commute_agent import TIME_FORMAT, explain, interpret, localized
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -91,7 +94,11 @@ async def compute_plan_payload(
     mid_lon = (orig_lon + dest_lon) / 2.0
 
     preview = is_demo(demo)
-    aq_data = await fetch_air_quality(mid_lat, mid_lon, departure_hour_offset=departure_offset_hr, demo=preview)
+    started = time.monotonic()
+    aq_data, routing_data = await asyncio.gather(
+        fetch_air_quality(mid_lat, mid_lon, departure_hour_offset=departure_offset_hr, demo=preview),
+        fetch_routes(orig_lat, orig_lon, dest_lat, dest_lon, mode, demo=preview),
+    )
     if exact:
         baseline = datetime.fromisoformat(aq_data["departure_at"])
         elapsed = (exact - baseline).total_seconds()
@@ -104,7 +111,6 @@ async def compute_plan_payload(
         if slot is None:
             raise InvalidInput("depart_at", "The requested time has no forecast.")
         aq_data.update(departure_at=exact.isoformat(), valid_at=slot["iso_time"], active_pm25=slot["pm25"])
-    routing_data = await fetch_routes(orig_lat, orig_lon, dest_lat, dest_lon, mode, demo=preview)
 
     routes = routing_data["routes"]
     if not routes or any(
@@ -122,6 +128,8 @@ async def compute_plan_payload(
     except ForecastGap as exc:
         raise InvalidInput("departure_offset_hr", str(exc)) from exc
 
+    event("plan", "complete", started, forecast_live=aq_data["is_live"],
+          route_live=routing_data["is_live_routing"])
     return {
         "origin": {"lat": orig_lat, "lon": orig_lon},
         "destination": {"lat": dest_lat, "lon": dest_lon},
@@ -251,6 +259,10 @@ else:
 class AeroPaceStdLibHandler(BaseHTTPRequestHandler):
     """Zero-dependency standard-library HTTP handler so `python app.py` works out of the box."""
 
+    def log_request(self, code="-", size="-"):
+        # The default request line includes exact coordinates and chat text.
+        logging.getLogger("aeropace.http").info("request status=%s", code)
+
     def _send_json(self, data: dict, status: int = 200):
         raw = json.dumps(data).encode("utf-8")
         self.send_response(status)
@@ -295,7 +307,7 @@ class AeroPaceStdLibHandler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     port = 8000
     print(f"AeroPace Phase 1 Server running at http://127.0.0.1:{port}")
-    server = HTTPServer(("127.0.0.1", port), AeroPaceStdLibHandler)
+    server = ThreadingHTTPServer(("127.0.0.1", port), AeroPaceStdLibHandler)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
