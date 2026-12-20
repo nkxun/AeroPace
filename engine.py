@@ -238,7 +238,7 @@ def evaluate_routes_and_modes(
         "time_shift_saving_pct": time_shift_saving_pct,
         "assumptions_and_disclaimers": [
             "Formula: Inhaled Dose (µg) = Ambient PM2.5 (µg/m³) × Micro-environment Factor × Corridor Factor × Minute Ventilation (m³/hr) × Trip Duration (hr).",
-            "Sparse-Sensor Disclaimer: Open-Meteo provides regional gridded CAMS/model forecasts (~10 km resolution), NOT street-by-street live sensors. Corridor differences (1.00x arterial vs 0.86x lower-traffic alternative) are explicit model assumptions.",
+            "Sparse-Sensor Disclaimer: Open-Meteo provides CAMS global forecasts (~45 km resolution over Lucknow), NOT street-by-street live sensors. Corridor differences (1.00x arterial vs 0.84x or 0.85x alternative) are explicit model assumptions.",
             "Uncertainty Bounds: 10th–90th percentile ranges are computed via a 500-iteration log-normal Monte Carlo simulation to prevent false precision.",
             "Health Disclaimer: AeroPace provides educational commute exposure estimates for Lucknow and does not claim medical or clinical health benefits."
         ]
@@ -305,24 +305,12 @@ def parse_hinglish_query(query: str, landmarks: Dict[str, Any]) -> Dict[str, Any
         "explanation": f"I understood you want to travel from {orig_name} to {dest_name} by {mode_label}."
     }
 
-def calculate_spatial_accuracy(model_pm25: float, stations: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """
-    Computes spatial accuracy against held-out CPCB stations (Constraint #9 + Deck Validation Target).
-    """
-    if not stations:
-        return {"error_pct": 0, "status": "No stations available for validation."}
-    
-    # Calculate Mean Absolute Error (MAE) between the regional Open-Meteo model and point CPCB stations
-    errors = [abs(model_pm25 - s["pm25"]) for s in stations]
-    mae = sum(errors) / len(errors)
-    avg_station_pm25 = sum(s["pm25"] for s in stations) / len(stations)
-    
-    error_pct = (mae / avg_station_pm25) * 100 if avg_station_pm25 > 0 else 0
-    
-    return {
-        "model_pm25": round(model_pm25, 1),
-        "avg_station_pm25": round(avg_station_pm25, 1),
-        "mae": round(mae, 1),
-        "error_pct": round(error_pct, 1),
-        "status": f"Regional model differs from held-out CPCB point sensors by ~{round(error_pct, 1)}% on average."
-    }
+def compare_stations(stations):
+    """Descriptive comparison only. These observations are not a held-out test."""
+    errors = [
+        abs(s["model_pm25"] - s["pm25"]) for s in stations
+        if s.get("model_pm25") is not None and s.get("observed_at")
+    ]
+    if not errors:
+        return None
+    return {"matched_count": len(errors), "mae": round(sum(errors) / len(errors), 2)}

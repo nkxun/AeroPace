@@ -6,7 +6,7 @@ let destMarker = null;
 let landmarksData = {};
 let stationLayers = [];
 let stationsVisible = false;
-let currentModelPm25 = 0;
+
 
 const origSelect = document.getElementById("origin-select");
 const destSelect = document.getElementById("dest-select");
@@ -134,36 +134,52 @@ const valStatusText = document.getElementById("val-status-text");
 
 toggleStationsBtn.addEventListener("click", async () => {
   if (stationsVisible) {
-    stationLayers.forEach(l => map.removeLayer(l));
+    stationLayers.forEach(layer => map.removeLayer(layer));
     stationLayers = [];
     stationsVisible = false;
-    toggleStationsBtn.textContent = "Show CPCB Sensors";
+    toggleStationsBtn.textContent = "Show stations";
     toggleStationsBtn.classList.remove("active");
-  } else {
-    toggleStationsBtn.textContent = "Loading...";
-    try {
-      const res = await fetch(`/api/stations?model_pm25=${currentModelPm25}`);
-      const data = await res.json();
-      
-      data.stations.forEach(st => {
-        const icon = L.divIcon({
-          className: 'station-marker-icon',
-          html: `${Math.round(st.pm25)}`,
-          iconSize: [24, 24]
-        });
-        const marker = L.marker([st.lat, st.lon], {icon}).addTo(map)
-          .bindPopup(`<strong>${st.name}</strong><br/>PM2.5: ${st.pm25} µg/m³`);
-        stationLayers.push(marker);
+    valStatusText.textContent = "Stations hidden.";
+    return;
+  }
+  toggleStationsBtn.disabled = true;
+  toggleStationsBtn.textContent = "Loading...";
+  try {
+    const res = await fetch("/api/stations");
+    if (!res.ok) throw new Error("Station request failed");
+    const data = await res.json();
+    for (const st of data.stations) {
+      const icon = L.divIcon({
+        className: "station-marker-icon",
+        html: data.is_live ? String(Math.round(st.pm25)) : "D",
+        iconSize: [24, 24]
       });
-      
-      stationsVisible = true;
-      toggleStationsBtn.textContent = "Hide CPCB Sensors";
-      toggleStationsBtn.classList.add("active");
-      valStatusText.innerHTML = `<strong>Validation:</strong> ${data.validation.status} (Model: ${data.validation.model_pm25}, Stations Avg: ${data.validation.avg_station_pm25})`;
-    } catch (e) {
-      console.error(e);
-      toggleStationsBtn.textContent = "Error Loading Sensors";
+      const popup = document.createElement("div");
+      const source = data.is_live
+        ? st.provider + " via OpenAQ, " + st.observed_at + " (" + st.age_minutes + " min old at retrieval)"
+        : "DEMO example only";
+      popup.textContent = st.name + " | " + source + " | " + st.pm25 + " " + st.unit;
+      if (st.model_pm25 != null) {
+        popup.textContent += " | CAMS " + st.model_hour + " " + st.model_pm25 + " " + st.unit;
+      }
+      stationLayers.push(L.marker([st.lat, st.lon], {icon}).bindPopup(popup).addTo(map));
     }
+    stationsVisible = true;
+    toggleStationsBtn.textContent = "Hide stations";
+    toggleStationsBtn.classList.add("active");
+    const cmp = data.comparison;
+    valStatusText.textContent = data.source_label + (cmp
+      ? " | Mean absolute difference from CAMS at the same location and hour: " +
+        cmp.mae + " " + data.stations[0].unit + " across " + cmp.matched_count +
+        " matched readings. Descriptive comparison only."
+      : " | No comparison available.");
+  } catch (err) {
+    stationLayers.forEach(layer => map.removeLayer(layer));
+    stationLayers = [];
+    valStatusText.textContent = "Stations unavailable. Try again.";
+    toggleStationsBtn.textContent = "Show stations";
+  } finally {
+    toggleStationsBtn.disabled = false;
   }
 });
 
@@ -219,11 +235,13 @@ function renderPlan(data) {
   const aq = data.air_quality;
   const routingMeta = data.routing_meta;
   const ev = data.evaluation;
-  currentModelPm25 = ev.routes[0]?.effective_pm25 || aq.active_pm25;
+
 
   // Update status pills
   const aqPill = document.getElementById("aq-status-pill");
   aqPill.textContent = `${aq.source_label} (${aq.active_pm25} µg/m³)`;
+  aqPill.textContent += " | For " + aq.valid_at;
+  if (aq.is_live) aqPill.textContent += " | Retrieved " + aq.retrieved_at;
   aqPill.className = `pill ${aq.is_live ? "pill-live" : "pill-fallback"}`;
 
   const routePill = document.getElementById("route-status-pill");
@@ -235,7 +253,7 @@ function renderPlan(data) {
   routeLayers = [];
   if (originMarker) map.removeLayer(originMarker);
   if (destMarker) map.removeLayer(destMarker);
-  if (stationsVisible) { toggleStationsBtn.click(); toggleStationsBtn.click(); }
+
 
   originMarker = L.marker([data.origin.lat, data.origin.lon])
     .addTo(map)
@@ -291,11 +309,10 @@ function renderPlan(data) {
   const bestW = ev.best_departure_window;
   if (bestW) {
     banner.innerHTML = `
-      <strong>Optimal Leave-By Window: ${bestW.time_label}</strong>
+      <strong>${aq.is_live ? "Lowest estimated dose" : "DEMO ONLY - example minimum"}: ${bestW.time_label}</strong>
       (Forecast PM<sub>2.5</sub>: ${bestW.ambient_pm25} µg/m³)<br/>
       Estimated Dose: <strong>${bestW.mean_dose_ug} µg</strong> (P10–P90: ${bestW.p10_ug}–${bestW.p90_ug} µg) —
-      <strong>${ev.time_shift_saving_pct}% lower exposure</strong> vs. leaving immediately, plus
-      <strong>${ev.route_saving_pct}% reduction</strong> from choosing Route B over Route A.
+      Model estimates only. Compare the trip durations and dose ranges before choosing a route.
     `;
   }
 

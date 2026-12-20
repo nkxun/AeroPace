@@ -13,8 +13,8 @@ from inspect import signature
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qsl, unquote
 
-from data_clients import haversine_km, load_fallback_data, fetch_air_quality, fetch_routes, fetch_cpcb_stations
-from engine import MODE_PARAMETERS, evaluate_routes_and_modes, parse_hinglish_query, calculate_spatial_accuracy
+from data_clients import haversine_km, load_fallback_data, fetch_air_quality, fetch_routes, fetch_stations
+from engine import MODE_PARAMETERS, evaluate_routes_and_modes, parse_hinglish_query, compare_stations
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 STATIC_FILES = {"index.html", "app.js", "style.css"}
@@ -102,11 +102,10 @@ async def chat_parser(query: str = ""):
 
 
 async def get_stations(model_pm25: str = "0"):
-    concentration = number("model_pm25", model_pm25, 0)
-    data = await fetch_cpcb_stations()
-    data["validation"] = calculate_spatial_accuracy(concentration, data["stations"])
-    if any(isinstance(v, float) and not math.isfinite(v) for v in data["validation"].values()):
-        raise InvalidInput("model_pm25", "Concentration is too large for comparison.")
+    # Legacy clients send a route value. Never use it to score observations.
+    number("model_pm25", model_pm25, 0, 1e9)
+    data = await fetch_stations()
+    data["comparison"] = compare_stations(data["stations"]) if data["is_live"] else None
     return data
 
 

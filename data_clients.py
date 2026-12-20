@@ -1,15 +1,12 @@
-"""
-Keyless Data Clients for AeroPace (Phase 1):
-1. Open-Meteo Air Quality API (Keyless, free non-commercial use, CAMS global/regional forecast)
-2. OSRM Public Routing API (Keyless OpenStreetMap street routing)
-3. Automatic clearly-labeled fallback if offline or rate-limited.
-Uses Python standard library `urllib.request` + `asyncio.to_thread` so zero external HTTP libraries are required.
-"""
+"""Open-Meteo, OSRM and optional OpenAQ v3 clients for the Lucknow prototype."""
 import asyncio
 import json
 import math
+import os
+import unicodedata
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from http.client import HTTPException
 from pathlib import Path
 from typing import Dict, Any, List
 
@@ -32,91 +29,78 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
-def _sync_get_json(url: str, timeout: float = 4.0) -> Dict[str, Any]:
+def _sync_get_json(url: str, timeout: float = 4.0, *, api_key=None) -> Dict[str, Any]:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    if api_key:
+        req.add_unredirected_header("X-API-Key", api_key)
     with urllib.request.urlopen(req, timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
-async def fetch_air_quality(lat: float, lon: float, departure_hour_offset: int = 0) -> Dict[str, Any]:
-    """
-    Queries keyless Open-Meteo Air Quality API for live & 24h hourly PM2.5 forecast.
-    Falls back to clearly labeled Lucknow diurnal curve if offline.
-    """
+IST = timezone(timedelta(hours=5, minutes=30))
+UNIT = "\u00b5g/m\u00b3"
+SOURCE_ERRORS = (HTTPException, OSError, ValueError, KeyError, TypeError, IndexError, OverflowError, AttributeError)
+MAX_AGE = timedelta(hours=3)
+
+
+def mass_unit(unit):
+    return unicodedata.normalize("NFKC", unit or "") in ("\u03bcg/m3", "ug/m3")
+
+
+def concentration(value):
+    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+        raise ValueError("Invalid PM2.5 concentration")
+    return float(value)
+
+
+async def model_hours(lat, lon, past_days=0):
     url = (
-        f"https://air-quality-api.open-meteo.com/v1/air-quality"
-        f"?latitude={lat:.4f}&longitude={lon:.4f}"
-        f"&current=pm2_5,pm10,us_aqi"
-        f"&hourly=pm2_5"
-        f"&timezone=Asia%2FKolkata&forecast_days=2"
+        "https://air-quality-api.open-meteo.com/v1/air-quality"
+        f"?latitude={lat:.4f}&longitude={lon:.4f}&hourly=pm2_5"
+        f"&timezone=Asia%2FKolkata&forecast_days=2&past_days={past_days}"
     )
+    data = await asyncio.to_thread(_sync_get_json, url)
+    if data["utc_offset_seconds"] != 19800 or not mass_unit(data["hourly_units"]["pm2_5"]):
+        raise ValueError("Unexpected model timezone or unit")
+    hourly = data["hourly"]
+    return dict(zip(hourly["time"], hourly["pm2_5"], strict=True))
+
+
+def hour_key(dt):
+    return dt.astimezone(IST).strftime("%Y-%m-%dT%H:00")
+
+
+async def fetch_air_quality(lat: float, lon: float, departure_hour_offset: int = 0):
+    start = datetime.now(IST).replace(minute=0, second=0, microsecond=0)
+    slots = [start + timedelta(hours=i) for i in range(12)]
     try:
-        data = await asyncio.to_thread(_sync_get_json, url, 4.0)
+        hourly = await model_hours(lat, lon)
+        values = [concentration(hourly[hour_key(dt)]) for dt in slots]
+        label = "CAMS global forecast via Open-Meteo"
+        live = True
+    except SOURCE_ERRORS:
+        # Never fill an incomplete forecast with invented live values.
+        profile = load_fallback_data()["hourly_pm25_profile"]
+        values = [profile[dt.hour] for dt in slots]
+        label = "DEMO: Lucknow example profile (forecast unavailable or incomplete)"
+        live = False
 
-        hourly_times = data.get("hourly", {}).get("time", [])
-        hourly_pm25 = data.get("hourly", {}).get("pm2_5", [])
-        current_block = data.get("current", {})
-
-        now_str = datetime.now().strftime("%Y-%m-%dT%H:00")
-        start_idx = 0
-        for i, t_str in enumerate(hourly_times):
-            if t_str >= now_str:
-                start_idx = i
-                break
-
-        selected_idx = min(start_idx + max(departure_hour_offset, 0), max(len(hourly_pm25) - 1, 0))
-        active_pm25 = hourly_pm25[selected_idx] if hourly_pm25 else current_block.get("pm2_5", 95.0)
-        if active_pm25 is None:
-            active_pm25 = current_block.get("pm2_5") or 95.0
-
-        forecast_list: List[Dict[str, Any]] = []
-        for idx in range(start_idx, min(start_idx + 12, len(hourly_times))):
-            val = hourly_pm25[idx]
-            if val is None:
-                val = active_pm25
-            t_raw = hourly_times[idx]
-            time_short = t_raw.split("T")[-1] if "T" in t_raw else t_raw
-            forecast_list.append({
-                "iso_time": t_raw,
-                "time_label": f"{time_short} IST",
-                "pm25": float(val)
-            })
-
-        if not forecast_list:
-            raise ValueError("Empty forecast array from Open-Meteo")
-
-        return {
-            "is_live": True,
-            "source_label": "LIVE: Open-Meteo Air Quality API (Keyless CAMS Regional Model)",
-            "attribution": "Air quality data by Open-Meteo.com (CC BY 4.0)",
-            "active_pm25": round(float(active_pm25), 1),
-            "current_pm10": current_block.get("pm10"),
-            "current_us_aqi": current_block.get("us_aqi"),
-            "hourly_forecast": forecast_list
-        }
-    except Exception as exc:
-        fb = load_fallback_data()
-        profile = fb["hourly_pm25_profile"]
-        now = datetime.now()
-        forecast_list = []
-        for h in range(12):
-            dt = now + timedelta(hours=h)
-            hr_val = profile[dt.hour % 24]
-            forecast_list.append({
-                "iso_time": dt.strftime("%Y-%m-%dT%H:00"),
-                "time_label": dt.strftime("%H:00 IST"),
-                "pm25": float(hr_val)
-            })
-        offset_idx = min(max(departure_hour_offset, 0), len(forecast_list) - 1)
-        return {
-            "is_live": False,
-            "source_label": f"OFFLINE FALLBACK: Cached Lucknow Diurnal PM2.5 Profile ({type(exc).__name__})",
-            "attribution": "Fallback baseline calibrated to Lucknow CPCB/Indo-Gangetic diurnal pattern",
-            "active_pm25": forecast_list[offset_idx]["pm25"],
-            "current_pm10": None,
-            "current_us_aqi": None,
-            "hourly_forecast": forecast_list
-        }
+    forecast = [
+        {"iso_time": dt.isoformat(timespec="minutes"), "time_label": dt.strftime("%H:00 IST"),
+         "pm25": value}
+        for dt, value in zip(slots, values)
+    ]
+    selected = forecast[departure_hour_offset]
+    return {
+        "is_live": live,
+        "source_label": label,
+        "attribution": "CAMS via Open-Meteo" if live else "AeroPace demo",
+        "unit": UNIT,
+        "retrieved_at": datetime.now(IST).isoformat(timespec="seconds"),
+        "valid_at": selected["iso_time"],
+        "active_pm25": selected["pm25"],
+        "hourly_forecast": forecast,
+    }
 
 
 def _build_curved_alternative_geometry(
@@ -302,38 +286,91 @@ async def fetch_routes(lat1: float, lon1: float, lat2: float, lon2: float) -> Di
         }
 
 
-async def fetch_cpcb_stations() -> Dict[str, Any]:
-    """
-    Fetches live CPCB station data for Lucknow from OpenAQ public API.
-    Falls back to deterministic mock JSON data to ensure reliability during demo.
-    """
-    url = "https://api.openaq.org/v2/latest?city=Lucknow&parameter=pm25&limit=10"
+OPENAQ = "https://api.openaq.org/v3"
+
+
+def station_overlay(reason):
+    examples = load_fallback_data()["cpcb_stations"]
+    return {
+        "is_live": False,
+        "source_label": f"DEMO: illustrative stations only ({reason})",
+        "stations": [dict(s, unit=UNIT, provider="Demo", observed_at=None,
+                          age_minutes=None, model_pm25=None) for s in examples],
+    }
+
+
+def pm_sensors(location):
+    return {
+        sensor["id"] for sensor in location["sensors"]
+        if sensor["parameter"]["name"] == "pm25" and mass_unit(sensor["parameter"]["units"])
+    }
+
+
+async def read_station(location, key, now):
     try:
-        data = await asyncio.to_thread(_sync_get_json, url, 4.0)
-        stations = []
-        for res in data.get("results", []):
-            coords = res.get("coordinates")
-            measurements = res.get("measurements", [])
-            if coords and measurements:
-                stations.append({
-                    "name": res.get("location", "Unknown CPCB Station"),
-                    "lat": coords.get("latitude"),
-                    "lon": coords.get("longitude"),
-                    "pm25": float(measurements[0].get("value", 0))
-                })
-        
-        if not stations:
-            raise ValueError("No valid stations found in live payload.")
-            
-        return {
-            "is_live": True,
-            "source_label": "LIVE: OpenAQ CPCB Sensors",
-            "stations": stations
+        ident = int(location["id"])
+        provider = location["provider"]["name"].strip()
+        coords = location["coordinates"]
+        lat, lon = coords["latitude"], coords["longitude"]
+        sensors = pm_sensors(location)
+        if not provider or not sensors or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            return None
+        latest = await asyncio.to_thread(
+            _sync_get_json, f"{OPENAQ}/locations/{ident}/latest", api_key=key
+        )
+        candidates = []
+        for row in latest["results"]:
+            try:
+                if row["locationsId"] != ident or row["sensorsId"] not in sensors:
+                    continue
+                observed = datetime.fromisoformat(row["datetime"]["utc"])
+                if observed.tzinfo and timedelta(0) <= now - observed <= MAX_AGE:
+                    candidates.append((observed.astimezone(IST), concentration(row["value"])))
+            except SOURCE_ERRORS:
+                continue
+        if not candidates:
+            return None
+        observed, pm25 = max(candidates)
+        station = {
+            "name": location["name"], "provider": provider, "location_id": ident,
+            "lat": lat, "lon": lon, "pm25": pm25, "unit": UNIT,
+            "observed_at": observed.isoformat(), "age_minutes": int((now - observed).total_seconds() // 60),
+            "model_pm25": None,
         }
-    except Exception as exc:
-        fb = load_fallback_data()
-        return {
-            "is_live": False,
-            "source_label": f"OFFLINE FALLBACK: Static CPCB Stations ({type(exc).__name__})",
-            "stations": fb.get("cpcb_stations", [])
-        }
+    except SOURCE_ERRORS:
+        return None
+
+    try:
+        hourly = await model_hours(lat, lon, past_days=1)
+        station["model_pm25"] = concentration(hourly[hour_key(observed)])
+        station["model_hour"] = hour_key(observed) + "+05:30"
+    except SOURCE_ERRORS:
+        pass  # A valid observation remains useful without a matched model value.
+    return station
+
+
+async def fetch_stations():
+    key = os.environ.get("OPENAQ_API_KEY", "").strip()
+    if not key:
+        return station_overlay("OpenAQ key not configured")
+    url = f"{OPENAQ}/locations?coordinates=26.8467,80.9462&radius=25000&limit=100"
+    try:
+        response = await asyncio.to_thread(_sync_get_json, url, api_key=key)
+        locations = []
+        for loc in response["results"]:
+            try:
+                if loc.get("isMonitor") and not loc.get("isMobile") and pm_sensors(loc):
+                    locations.append(loc)
+            except SOURCE_ERRORS:
+                continue
+    except SOURCE_ERRORS:
+        return station_overlay("OpenAQ unavailable")
+    now = datetime.now(IST)
+    results = await asyncio.gather(*(read_station(loc, key, now) for loc in locations[:10]))
+    stations = [s for s in results if s]
+    if not stations:
+        return station_overlay("no valid observations within 3 hours")
+    return {
+        "is_live": True, "source_label": "Recent PM2.5 observations via OpenAQ",
+        "stations": stations, "retrieved_at": now.isoformat(timespec="seconds"),
+    }

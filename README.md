@@ -8,7 +8,7 @@ Created and developed solely by [Nishant (@nkxun)](https://github.com/nkxun) for
 
 ## Run locally
 
-Use Python 3.11 or 3.12. The built-in server needs no extra Python packages or API keys. If you already have a checkout, open a terminal in its root and skip the clone step.
+Use Python 3.11 or 3.12. The built-in server runs without extra Python packages. An optional key enables station observations. If you already have a checkout, open a terminal in its root and skip the clone step.
 
 ```sh
 git clone https://github.com/nkxun/AeroPace.git
@@ -69,13 +69,23 @@ A seeded simulation draws 500 samples from an assumed log-normal distribution an
 
 | Input | Current behavior and limitations |
 | --- | --- |
-| Air quality | [CAMS global forecasts via Open-Meteo](https://open-meteo.com/en/docs/air-quality-api) have roughly 45 km grid spacing over Lucknow. The engine uses one concentration for the trip. Missing data can trigger a bundled profile or a default value even under a live label. |
+| Air quality | [CAMS global forecasts via Open-Meteo](https://open-meteo.com/en/docs/air-quality-api) have roughly 45 km grid spacing over Lucknow. The engine uses one concentration for the trip. If any of the next 12 hourly concentrations is missing or invalid, the entire chart uses a labelled demo profile. |
 | Routes | [OSRM](https://project-osrm.org/) uses [OpenStreetMap](https://www.openstreetmap.org/copyright) driving routes for every mode. Travel times are scaled. Pedestrian and cycling access is unverified. Simulated curves may cross buildings. |
 | Route comparison | The model assigns a lower concentration multiplier to alternatives without measuring traffic or pollution along either route. Displayed reductions are hypothetical. |
-| Stations | [OpenAQ retired v2](https://docs.openaq.org/errors/gone). The station panel can show bundled examples under a validation heading. Disregard the accuracy score. No held-out evaluation has been completed. |
-| Time | The app labels hours as IST but reads the server's local clock. Use India Standard Time on the host for the demo. |
+| Stations | The optional OpenAQ v3 overlay displays observations separately from forecasts. Markers labelled D are demo examples. No held-out evaluation has been completed. |
+| Time | Forecast slots use India Standard Time (UTC+05:30). Retrieval time records when AeroPace fetched the data, not when CAMS generated the forecast. |
 
 **Network and privacy**  The server runs locally. Planning sends coordinates to OSRM and the trip midpoint to Open-Meteo. The browser requests Leaflet from unpkg and map tiles from OpenStreetMap. The backend has fallback data, but a fresh browser session still needs internet access for the map library.
+
+## Optional station observations
+
+To use real observations, obtain an [OpenAQ API key](https://docs.openaq.org/using-the-api/api-key) and set the server environment variable `OPENAQ_API_KEY` before starting AeroPace. Keep it out of source files and browser code. The app does not load a .env file.
+
+In PowerShell, use `$env:OPENAQ_API_KEY = (Get-Credential -UserName OpenAQ -Message "Enter API key as password").GetNetworkCredential().Password`. In Bash, use `read -rs OPENAQ_API_KEY && export OPENAQ_API_KEY`. Start the server in the same shell and choose **Show stations**.
+
+The server checks up to ten stationary monitors from the first 100 OpenAQ locations within 25 km of central Lucknow. It uses the latest valid PM2.5 measurement from each monitor within the past three hours. The popup identifies the provider reported by OpenAQ. Coverage varies. Without a key, a working provider or recent readings, the overlay uses only labelled demo markers.
+
+The optional mean absolute difference compares observations with CAMS ambient concentrations at each station location for the corresponding IST hour. The comparison excludes missing matches. It is independent of route, mode and departure selection. This snapshot cannot establish forecast accuracy or street-level exposure. The legacy `model_pm25` query parameter is ignored after validation. The stations endpoint now returns `comparison` instead of `validation`.
 
 ## Troubleshooting
 
@@ -105,7 +115,7 @@ Both servers return HTTP 422 with JSON fields `field` and `detail` for invalid q
 ## Roadmap
 
 - Improve input checks, error reporting and automated tests across both servers.
-- Restore station data with timestamps and source details. Evaluate predictions against held-out observations and simple baselines.
+- Evaluate predictions against held-out observations and simple baselines.
 - Add mode-specific routing, arrival deadlines and exposure calculations across forecast hours.
 - Connect the skill definitions to an optional local open-weight model for English and Hinglish requests. Keep numerical calculations in Python.
 

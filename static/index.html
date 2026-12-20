@@ -88,7 +88,7 @@
         <h3>Guardrail & Honest Uncertainty Notice</h3>
         <p>
           All numbers are computed by the <strong>deterministic math engine</strong> (0% LLM math).
-          Route exposure differences combine live Open-Meteo regional PM<sub>2.5</sub> forecasts with explicitly
+          Route exposure differences combine regional or demo PM<sub>2.5</sub> forecasts with explicitly
           labeled corridor multipliers and 500-run Monte Carlo uncertainty bounds (P10–P90).
         </p>
       </div>
@@ -104,10 +104,10 @@
 
       
       <div class="validation-panel">
-        <h3>Spatial Accuracy Validation (Held-out CPCB Stations)</h3>
+        <h3>Lucknow PM2.5 stations</h3>
         <div class="val-flex">
-          <button id="toggle-stations-btn" class="secondary-btn">Show CPCB Sensors</button>
-          <span id="val-status-text" class="sub-note">Load a route to validate against point sensors.</span>
+          <button id="toggle-stations-btn" class="secondary-btn">Show stations</button>
+          <span id="val-status-text" class="sub-note">Recent observations when available. Demo readings are labelled.</span>
         </div>
       </div>
 
@@ -143,7 +143,7 @@
 
   <footer class="footer">
     <span>AeroPace — Created by Nishant (<a href="https://github.com/nkxun" style="color: inherit">@nkxun</a>)</span>
-    <span id="attribution-text">Map data © OpenStreetMap contributors | Air Quality by Open-Meteo.com</span>
+    <span id="attribution-text">Map data © OpenStreetMap contributors | CAMS via Open-Meteo | Station data via OpenAQ when available</span>
   </footer>
 
   <script
